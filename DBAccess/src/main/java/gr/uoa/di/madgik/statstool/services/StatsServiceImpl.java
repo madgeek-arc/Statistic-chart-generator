@@ -1,5 +1,7 @@
 package gr.uoa.di.madgik.statstool.services;
 
+import gr.uoa.di.madgik.statstool.config.DataSourceProperties;
+import gr.uoa.di.madgik.statstool.config.DataSourceProperty;
 import gr.uoa.di.madgik.statstool.domain.Filter;
 import gr.uoa.di.madgik.statstool.domain.FilterGroup;
 import gr.uoa.di.madgik.statstool.domain.QueryWithParameters;
@@ -45,8 +47,18 @@ public class StatsServiceImpl implements StatsService {
     @Autowired
     private Mapper mapper;
 
+    @Autowired
+    private DataSourceProperties dataSourceProperties;
+
     private final Logger log = LogManager.getLogger(this.getClass());
 
+    private boolean supportsCte(String profile) {
+        return dataSourceProperties.getDataSources().stream()
+                .filter(ds -> profile.equals(ds.getId()))
+                .findFirst()
+                .map(DataSourceProperty::isSupportsCte)
+                .orElse(true);
+    }
 
     @Override
     public List<Result> query(List<Query> queryList) throws StatsServiceException {
@@ -92,6 +104,11 @@ public class StatsServiceImpl implements StatsService {
                             return runIndividually(queryList, orderBy);
                         }
                     }
+                }
+
+                if (!supportsCte(baseProfile)) {
+                    log.debug("CTE merging disabled for datasource {}. Falling back to per-query execution.", baseProfile);
+                    return runIndividually(queryList, orderBy);
                 }
 
                 for (Query query : queryList) {

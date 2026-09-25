@@ -1,5 +1,7 @@
 package gr.uoa.di.madgik.statstool.services;
 
+import gr.uoa.di.madgik.statstool.config.DataSourceProperties;
+import gr.uoa.di.madgik.statstool.config.DataSourceProperty;
 import gr.uoa.di.madgik.statstool.domain.Filter;
 import gr.uoa.di.madgik.statstool.domain.FilterGroup;
 import gr.uoa.di.madgik.statstool.domain.Query;
@@ -40,12 +42,18 @@ public class StatsServiceImplTest {
     @Mock
     private Mapper mapper;
 
+    @Mock
+    private DataSourceProperties dataSourceProperties;
+
     @InjectMocks
     private StatsServiceImpl statsService;
 
     @BeforeEach
     void setup() {
         MockitoAnnotations.openMocks(this);
+        // No configured datasources by default — supportsCte(...) falls back to its default (true),
+        // preserving existing merge behavior for tests that don't care about this setting.
+        when(dataSourceProperties.getDataSources()).thenReturn(new ArrayList<>());
     }
 
     private Query newQuery(String profile, boolean useCache) {
@@ -116,6 +124,38 @@ public class StatsServiceImplTest {
 
         // Cache save should be invoked once (since exists=false)
         verify(statsCache, times(1)).save(any(), eq(merged), anyInt(), anyInt());
+    }
+
+    @Test
+    void multipleQueriesCteUnsupportedDatasource_fallsBackToIndividualExecution() throws Exception {
+        Query q1 = newQuery("p", true);
+        Query q2 = newQuery("p", true);
+
+        DataSourceProperty ds = new DataSourceProperty();
+        ds.setId("p.public");
+        ds.setSupportsCte(false);
+        when(dataSourceProperties.getDataSources()).thenReturn(Arrays.asList(ds));
+
+        when(mapper.map(eq(q1), anyList(), isNull())).thenReturn("SELECT 1, 'A'");
+        when(mapper.map(eq(q2), anyList(), isNull())).thenReturn("SELECT 2, 'B'");
+
+        Result r1 = new Result();
+        Result r2 = new Result();
+        when(statsCache.isEnabled()).thenReturn(true);
+        when(statsCache.get(anyString())).thenReturn(null);
+        when(statsRepository.executeQuery(anyString(), anyList(), anyString()))
+                .thenReturn(new TimedResult(r1, 10, 5))
+                .thenReturn(new TimedResult(r2, 10, 5));
+
+        List<Result> list = statsService.query(Arrays.asList(q1, q2), null);
+
+        assertEquals(2, list.size());
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(statsRepository, times(2)).executeQuery(sqlCaptor.capture(), anyList(), anyString());
+        for (String sql : sqlCaptor.getAllValues()) {
+            assertFalse(sql.toUpperCase().contains("WITH"), "Expected no CTE merge, got: " + sql);
+        }
     }
 
     @Test

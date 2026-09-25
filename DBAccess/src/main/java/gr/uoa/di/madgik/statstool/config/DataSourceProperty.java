@@ -13,6 +13,8 @@ public class DataSourceProperty {
     private int connTimeoutMs;
     /** SQL run by HikariCP on every new connection (e.g. "USE <db>"). null/blank = none. */
     private String connectionInitSql;
+    /** Whether the backend can run WITH clauses. false = multi-query merging is disabled and queries run individually. Default true. */
+    private boolean supportsCte = true;
 
     public String getId() {
         return id;
@@ -76,5 +78,13 @@ public class DataSourceProperty {
 
     public void setConnectionInitSql(String connectionInitSql) {
         this.connectionInitSql = connectionInitSql;
+    }
+
+    public boolean isSupportsCte() {
+        return supportsCte;
+    }
+
+    public void setSupportsCte(boolean supportsCte) {
+        this.supportsCte = supportsCte;
     }
 }
