@@ -8,6 +8,7 @@ import gr.uoa.di.madgik.statstool.mapping.domain.MappingProfile;
 import gr.uoa.di.madgik.statstool.repositories.ConfigRepository;
 import gr.uoa.di.madgik.statstool.repositories.NamedQueryRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -19,7 +20,11 @@ import java.util.Set;
  * REST API for managing dynamic configuration stored in the config-db.
  * All mutating endpoints take effect immediately without a restart:
  *   - Datasource changes:    new HikariCP pool is opened / old one closed
- *   - Profile / query changes: in-memory caches are reloaded
+ *   - Profile / mapping / query changes: in-memory caches are reloaded
+ *
+ * Mappings: a mapping (statstool_mapping) is stored once and profiles point to it by name ("mapping"), so one
+ * PUT /config/mappings/{name} changes every profile that uses it. A profile can instead keep its own copy
+ * ("mappingContent"), as all profiles did before shared mappings.
  *
  * Security: protected by OIDC JWT (see SecurityConfig).
  *   GET  /config/**  → authenticated
@@ -94,16 +99,23 @@ public class ConfigController {
     }
 
     @PostMapping("/profiles")
-    public ResponseEntity<Void> createProfile(@RequestBody ProfileRequest req) {
-        configRepository.saveProfile(req.toMappingProfile());
-        mapper.reload();
-        return ResponseEntity.ok().build();
+    public ResponseEntity<String> createProfile(@RequestBody ProfileRequest req) {
+        return saveProfile(req);
     }
 
     @PutMapping("/profiles/{name}")
-    public ResponseEntity<Void> updateProfile(
+    public ResponseEntity<String> updateProfile(
             @PathVariable String name, @RequestBody ProfileRequest req) {
         req.name = name;
+        return saveProfile(req);
+    }
+
+    private ResponseEntity<String> saveProfile(ProfileRequest req) {
+        String error = req.validate();
+        if (error == null && req.mapping != null && !configRepository.mappingExists(req.mapping)) {
+            error = "no mapping named '" + req.mapping + "' (create it with POST /config/mappings)";
+        }
+        if (error != null) return ResponseEntity.badRequest().body(error);
         configRepository.saveProfile(req.toMappingProfile());
         mapper.reload();
         return ResponseEntity.ok().build();
@@ -119,6 +131,49 @@ public class ConfigController {
     @PostMapping("/profiles/reload")
     public ResponseEntity<Void> reloadProfiles() {
         mapper.reload();
+        return ResponseEntity.ok().build();
+    }
+
+    // =========================================================================
+    // Shared mappings
+    // =========================================================================
+
+    /** Mappings with the profiles that point to each (no content). */
+    @GetMapping("/mappings")
+    public List<ConfigRepository.StoredMapping> listMappings() {
+        return configRepository.loadMappings();
+    }
+
+    @GetMapping("/mappings/{name}")
+    public ResponseEntity<ConfigRepository.StoredMapping> getMapping(@PathVariable String name) {
+        ConfigRepository.StoredMapping m = configRepository.loadMapping(name);
+        return m != null ? ResponseEntity.ok(m) : ResponseEntity.notFound().build();
+    }
+
+    @PostMapping("/mappings")
+    public ResponseEntity<String> createMapping(@RequestBody MappingRequest req) {
+        return saveMapping(req.name(), req);
+    }
+
+    /** Replaces the mapping; every profile that points to it uses the new content after the reload. */
+    @PutMapping("/mappings/{name}")
+    public ResponseEntity<String> updateMapping(@PathVariable String name, @RequestBody MappingRequest req) {
+        return saveMapping(name, req);
+    }
+
+    private ResponseEntity<String> saveMapping(String name, MappingRequest req) {
+        if (name == null || name.isBlank()) return ResponseEntity.badRequest().body("name is required");
+        if (req.content() == null) return ResponseEntity.badRequest().body("content is required");
+        configRepository.saveMapping(name, req.description(), req.content());
+        mapper.reload();
+        return ResponseEntity.ok().build();
+    }
+
+    @DeleteMapping("/mappings/{name}")
+    public ResponseEntity<String> deleteMapping(@PathVariable String name) {
+        if (!configRepository.deleteMapping(name)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body("profiles still point to mapping '" + name + "'");
+        }
         return ResponseEntity.ok().build();
     }
 
@@ -182,17 +237,17 @@ public class ConfigController {
         }
     }
 
-    /** Profile list entry — metadata only, no large mapping_content. */
+    /** Profile list entry — metadata only, no large mapping content. mapping: shared mapping name, null for own copy. */
     public record ProfileMetaView(
         String name, String description, String usage,
         List<String> shareholders, int complexity,
-        boolean primary, boolean hidden) {
+        boolean primary, boolean hidden, String mapping) {
 
         static ProfileMetaView from(MappingProfile p) {
             return new ProfileMetaView(
                 p.getName(), p.getDescription(), p.getUsage(),
                 p.getShareholders(), p.getComplexity(),
-                p.isPrimary(), p.isHidden());
+                p.isPrimary(), p.isHidden(), p.getMappingName());
         }
     }
 
@@ -205,7 +260,16 @@ public class ConfigController {
         public int complexity;
         public boolean primary;
         public boolean hidden;
+        /** Name of a shared mapping; give this or mappingContent, not both. */
+        public String mapping;
         public Mapping mappingContent;
+
+        /** Returns an error message, or null when the body is valid. */
+        String validate() {
+            if (name == null || name.isBlank()) return "name is required";
+            if ((mapping == null) == (mappingContent == null)) return "give exactly one of mapping, mappingContent";
+            return null;
+        }
 
         MappingProfile toMappingProfile() {
             MappingProfile p = new MappingProfile();
@@ -216,10 +280,14 @@ public class ConfigController {
             p.setComplexity(complexity);
             p.setPrimary(primary);
             p.setHidden(hidden);
-            p.setContent(mappingContent);
+            p.setMappingName(mapping);
+            p.setContent(mapping == null ? mappingContent : null);
             return p;
         }
     }
+
+    /** Request body for creating / updating a shared mapping (name is taken from the path on PUT). */
+    public record MappingRequest(String name, String description, Mapping content) {}
 
     /** Request body for creating / updating a named query. */
     public record NamedQueryRequest(String name, String query, String description) {}

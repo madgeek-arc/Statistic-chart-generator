@@ -46,4 +46,50 @@ class ConfigProfileRoundTripTest {
         assertTrue(back.getContent().getEntities().get(0).isUniqueKey());
         assertEquals(JSON.readTree(JSON.writeValueAsString(p.getContent())), JSON.readTree(JSON.writeValueAsString(back.getContent())));
     }
+
+    @Test
+    void sharedMapping_getBodyHasNameOnly_andIsAValidPutBody() throws Exception {
+        MappingProfile p = new MappingProfile();
+        p.setName("gr_monitor");
+        p.setMappingName("monitor");
+        p.setContent(JSON.readValue("{\"entities\":[],\"relations\":[]}", Mapping.class));
+
+        JsonNode tree = JSON.readTree(JSON.writeValueAsString(p));
+        assertEquals("monitor", tree.get("mapping").asText());
+        assertFalse(tree.has("mappingContent"), tree.toString());
+
+        // Spring Boot's ObjectMapper ignores unknown properties
+        ConfigController.ProfileRequest req = new ObjectMapper()
+                .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+                .readValue(tree.toString(), ConfigController.ProfileRequest.class);
+        assertNull(req.validate());
+        MappingProfile back = req.toMappingProfile();
+        assertEquals("monitor", back.getMappingName());
+        assertNull(back.getContent());
+    }
+
+    @Test
+    void ownCopy_getBodyHasNoMappingName() throws Exception {
+        MappingProfile p = new MappingProfile();
+        p.setName("p1");
+        p.setContent(JSON.readValue("{\"entities\":[],\"relations\":[]}", Mapping.class));
+        JsonNode tree = JSON.readTree(JSON.writeValueAsString(p));
+        assertFalse(tree.has("mapping"), tree.toString());
+        assertTrue(tree.has("mappingContent"), tree.toString());
+    }
+
+    @Test
+    void validate_requiresExactlyOneOfMappingAndMappingContent() throws Exception {
+        ConfigController.ProfileRequest req = new ConfigController.ProfileRequest();
+        req.name = "p1";
+        assertNotNull(req.validate());                        // neither
+        req.mapping = "monitor";
+        assertNull(req.validate());                           // name only
+        req.mappingContent = JSON.readValue("{\"entities\":[],\"relations\":[]}", Mapping.class);
+        assertNotNull(req.validate());                        // both
+        req.mapping = null;
+        assertNull(req.validate());                           // own copy only
+        req.name = " ";
+        assertNotNull(req.validate());
+    }
 }

@@ -9,9 +9,11 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Repository;
 
 import javax.sql.DataSource;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,8 +30,24 @@ public class ConfigRepository {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Logger log = LogManager.getLogger(this.getClass());
 
+    /**
+     * Shared mappings (added after the first release; same statements in db/init.sql). A profile either points to a
+     * row of statstool_mapping (mapping_name) or, for profiles not yet moved, keeps its own copy in mapping_content.
+     */
+    static final String[] MAPPING_DDL = {
+        "CREATE TABLE IF NOT EXISTS statstool_mapping (" +
+        "  name VARCHAR(100) PRIMARY KEY, description TEXT, content TEXT NOT NULL, updated_at TIMESTAMP DEFAULT NOW())",
+        "ALTER TABLE statstool_mapping_profile ADD COLUMN IF NOT EXISTS mapping_name VARCHAR(100) REFERENCES statstool_mapping(name)",
+        "ALTER TABLE statstool_mapping_profile ALTER COLUMN mapping_content DROP NOT NULL",
+    };
+
     public ConfigRepository(@Qualifier("configDataSource") DataSource configDataSource) {
         this.jdbc = new JdbcTemplate(configDataSource);
+        try {
+            for (String ddl : MAPPING_DDL) jdbc.execute(ddl);
+        } catch (Exception e) {
+            log.error("Could not create statstool_mapping / mapping_name (run db/init.sql as the table owner)", e);
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -80,21 +98,23 @@ public class ConfigRepository {
 
     public List<MappingProfile> loadProfiles() {
         return jdbc.query(
-            "SELECT name, description, usage_hint, shareholders, complexity, " +
-            "is_primary, is_hidden, mapping_content FROM statstool_mapping_profile",
+            "SELECT p.name, p.description, p.usage_hint, p.shareholders, p.complexity, p.is_primary, p.is_hidden, " +
+            "p.mapping_name, COALESCE(m.content, p.mapping_content) AS content " +
+            "FROM statstool_mapping_profile p LEFT JOIN statstool_mapping m ON m.name = p.mapping_name",
             (rs, row) -> {
                 MappingProfile p = new MappingProfile();
                 p.setName(rs.getString("name"));
                 p.setDescription(rs.getString("description"));
                 p.setUsage(rs.getString("usage_hint"));
+                p.setMappingName(rs.getString("mapping_name"));
                 try {
                     String shareholders = rs.getString("shareholders");
                     if (shareholders != null) {
                         p.setShareholders(objectMapper.readValue(shareholders,
                             new TypeReference<List<String>>() {}));
                     }
-                    String mappingJson = rs.getString("mapping_content");
-                    p.setContent(objectMapper.readValue(mappingJson, Mapping.class));
+                    String mappingJson = rs.getString("content");
+                    if (mappingJson != null) p.setContent(objectMapper.readValue(mappingJson, Mapping.class));
                 } catch (Exception e) {
                     log.error("Failed to deserialize profile '{}'", rs.getString("name"), e);
                 }
@@ -109,19 +129,20 @@ public class ConfigRepository {
         try {
             String shareholders = p.getShareholders() != null
                 ? objectMapper.writeValueAsString(p.getShareholders()) : "[]";
-            String mappingJson = objectMapper.writeValueAsString(p.getContent());
+            // A profile that points to a shared mapping keeps no copy of its own.
+            String mappingJson = p.getMappingName() != null ? null : objectMapper.writeValueAsString(p.getContent());
             jdbc.update(
                 "INSERT INTO statstool_mapping_profile " +
-                "(name, description, usage_hint, shareholders, complexity, is_primary, is_hidden, mapping_content, updated_at) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW()) " +
+                "(name, description, usage_hint, shareholders, complexity, is_primary, is_hidden, mapping_name, mapping_content, updated_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW()) " +
                 "ON CONFLICT (name) DO UPDATE SET " +
                 "  description = EXCLUDED.description, usage_hint = EXCLUDED.usage_hint, " +
                 "  shareholders = EXCLUDED.shareholders, complexity = EXCLUDED.complexity, " +
                 "  is_primary = EXCLUDED.is_primary, is_hidden = EXCLUDED.is_hidden, " +
-                "  mapping_content = EXCLUDED.mapping_content, updated_at = NOW()",
+                "  mapping_name = EXCLUDED.mapping_name, mapping_content = EXCLUDED.mapping_content, updated_at = NOW()",
                 p.getName(), p.getDescription(), p.getUsage(),
                 shareholders, p.getComplexity(), p.isPrimary(), p.isHidden(),
-                mappingJson);
+                p.getMappingName(), mappingJson);
         } catch (Exception e) {
             throw new RuntimeException("Failed to save profile '" + p.getName() + "'", e);
         }
@@ -129,6 +150,72 @@ public class ConfigRepository {
 
     public void deleteProfile(String name) {
         jdbc.update("DELETE FROM statstool_mapping_profile WHERE name = ?", name);
+    }
+
+    // -------------------------------------------------------------------------
+    // Shared mappings
+    // -------------------------------------------------------------------------
+
+    /** A stored mapping and the profiles that point to it. content is null in listings. */
+    public record StoredMapping(String name, String description, Mapping content, List<String> profiles) {}
+
+    public List<StoredMapping> loadMappings() {
+        return jdbc.query(
+            "SELECT m.name, m.description, " +
+            "ARRAY(SELECT p.name FROM statstool_mapping_profile p WHERE p.mapping_name = m.name ORDER BY p.name) AS profiles " +
+            "FROM statstool_mapping m ORDER BY m.name",
+            (rs, row) -> new StoredMapping(rs.getString("name"), rs.getString("description"), null,
+                profiles(rs)));
+    }
+
+    /** Returns the mapping, or null if there is none with this name. */
+    public StoredMapping loadMapping(String name) {
+        List<StoredMapping> found = jdbc.query(
+            "SELECT m.name, m.description, m.content, " +
+            "ARRAY(SELECT p.name FROM statstool_mapping_profile p WHERE p.mapping_name = m.name ORDER BY p.name) AS profiles " +
+            "FROM statstool_mapping m WHERE m.name = ?",
+            (rs, row) -> {
+                try {
+                    return new StoredMapping(rs.getString("name"), rs.getString("description"),
+                        objectMapper.readValue(rs.getString("content"), Mapping.class),
+                        profiles(rs));
+                } catch (Exception e) {
+                    throw new IllegalStateException("Failed to deserialize mapping '" + name + "'", e);
+                }
+            }, name);
+        return found.isEmpty() ? null : found.get(0);
+    }
+
+    public boolean mappingExists(String name) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM statstool_mapping WHERE name = ?", Integer.class, name);
+        return n != null && n > 0;
+    }
+
+    public void saveMapping(String name, String description, Mapping content) {
+        try {
+            jdbc.update(
+                "INSERT INTO statstool_mapping (name, description, content, updated_at) VALUES (?, ?, ?, NOW()) " +
+                "ON CONFLICT (name) DO UPDATE SET description = EXCLUDED.description, " +
+                "  content = EXCLUDED.content, updated_at = NOW()",
+                name, description, objectMapper.writeValueAsString(content));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new RuntimeException("Failed to save mapping '" + name + "'", e);
+        }
+    }
+
+    /** Deletes the mapping; returns false (and deletes nothing) while profiles still point to it. */
+    public boolean deleteMapping(String name) {
+        try {
+            jdbc.update("DELETE FROM statstool_mapping WHERE name = ?", name);
+            return true;
+        } catch (DataIntegrityViolationException e) {
+            return false;
+        }
+    }
+
+    private static List<String> profiles(java.sql.ResultSet rs) throws java.sql.SQLException {
+        java.sql.Array a = rs.getArray("profiles");
+        return a == null ? List.of() : Arrays.asList((String[]) a.getArray());
     }
 
     // -------------------------------------------------------------------------

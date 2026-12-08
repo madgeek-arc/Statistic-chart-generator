@@ -1,5 +1,7 @@
 package gr.uoa.di.madgik.statstool.mapping.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
@@ -12,13 +14,16 @@ public class MappingProfile {
     private int complexity;
     private boolean primary;
     private boolean hidden;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     private String file;
 
-    /**
-     * Populated when loaded from DB; not present in file-based mappings.json. Serialized as "mappingContent", the
-     * name the PUT/POST /config/profiles body uses, so GET /config/profiles/{name} returns a body that can be sent back.
-     */
-    @JsonProperty("mappingContent")
+    /** Name of the shared mapping (statstool_mapping) this profile points to; null for a profile with its own copy. */
+    @JsonProperty("mapping")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String mappingName;
+
+    /** The effective mapping: the shared one when mappingName is set, else the profile's own copy. */
+    @JsonIgnore
     private Mapping content;
 
     public MappingProfile() {}
@@ -87,6 +92,30 @@ public class MappingProfile {
         this.complexity = complexity;
     }
 
+    public String getMappingName() {
+        return mappingName;
+    }
+
+    public void setMappingName(String mappingName) {
+        this.mappingName = mappingName;
+    }
+
+    /**
+     * Serialized as "mappingContent" (the name the PUT/POST /config/profiles body uses) only for a profile with its own
+     * copy, so GET /config/profiles/{name} returns a body that can be sent back: "mapping" or "mappingContent", never both.
+     */
+    @JsonProperty("mappingContent")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Mapping getOwnContent() {
+        return mappingName == null ? content : null;
+    }
+
+    @JsonProperty("mappingContent")
+    public void setOwnContent(Mapping content) {
+        this.content = content;
+    }
+
+    @JsonIgnore
     public Mapping getContent() {
         return content;
     }

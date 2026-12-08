@@ -28,6 +28,18 @@ CREATE TABLE IF NOT EXISTS statstool_mapping_profile (
     updated_at      TIMESTAMP DEFAULT NOW()
 );
 
+-- Shared mappings (added after the first release; the app also runs these three statements at startup).
+-- A mapping is stored once; profiles point to it by mapping_name, so one change reaches every profile using it.
+-- A profile with mapping_name NULL keeps its own copy in mapping_content (as all profiles did before).
+CREATE TABLE IF NOT EXISTS statstool_mapping (
+    name        VARCHAR(100) PRIMARY KEY,
+    description TEXT,
+    content     TEXT NOT NULL,      -- full Mapping JSON (entities + relations)
+    updated_at  TIMESTAMP DEFAULT NOW()
+);
+ALTER TABLE statstool_mapping_profile ADD COLUMN IF NOT EXISTS mapping_name VARCHAR(100) REFERENCES statstool_mapping(name);
+ALTER TABLE statstool_mapping_profile ALTER COLUMN mapping_content DROP NOT NULL;
+
 CREATE TABLE IF NOT EXISTS statstool_named_query (
     name        VARCHAR(200) PRIMARY KEY,
     query       TEXT NOT NULL,

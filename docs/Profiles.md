@@ -4,6 +4,30 @@ A profile is the logical schema between API callers and the physical DB. It defi
 
 ---
 
+## Storage (config DB)
+
+Profiles and mappings live in the config DB and are managed through `/config` (`ConfigController`); every change reloads the Mapper.
+The file layout below (`mappings.json` + one file per mapping) is the older form; the `file` field is the same idea as `mapping`.
+
+- `statstool_mapping` (`name`, `description`, `content`): a mapping stored **once**. Profiles point to it by name, so one
+  `PUT /config/mappings/{name}` changes every profile that uses it (e.g. one mapping for all monitors on the same schema).
+- `statstool_mapping_profile`: profile metadata plus either `mapping_name` (shared mapping) or `mapping_content` (its own
+  copy, as every profile had before shared mappings). The app adds `statstool_mapping` / `mapping_name` at startup (also in `db/init.sql`).
+
+| Call | Body / result |
+|------|---------------|
+| `GET /config/mappings` | `[{name, description, profiles}]` |
+| `GET /config/mappings/{name}` | `{name, description, content, profiles}` |
+| `POST /config/mappings`, `PUT /config/mappings/{name}` | `{name, description, content}`; PUT replaces the mapping |
+| `DELETE /config/mappings/{name}` | 409 while profiles point to it |
+| `GET /config/profiles/{name}` | metadata + `mapping` (shared) or `mappingContent` (own copy), never both |
+| `POST /config/profiles`, `PUT /config/profiles/{name}` | same body; exactly one of `mapping`, `mappingContent` (400 otherwise, or if the mapping does not exist). PUT replaces all metadata |
+
+Moving a profile to a shared mapping: `POST /config/mappings` with its content, then `PUT /config/profiles/{name}` with
+the metadata and `"mapping": "<name>"` (its own copy is dropped).
+
+---
+
 ## File Structure
 
 ```
