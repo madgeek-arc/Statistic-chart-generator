@@ -9,14 +9,22 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
 
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
+
 /**
  * When OIDC_ISSUER_URI env var is set:  /config/** requires JWT (writes need ADMIN role).
+ *   OIDC_ALLOWED_CLIENTS (comma-separated client ids): only tokens whose azp, or one of whose aud entries,
+ *   is in the list are accepted. Unset = any token from the issuer is accepted (a warning is logged).
  * When not set (dev/test mode):         all endpoints are public.
  */
 @Configuration
@@ -27,6 +35,9 @@ public class SecurityConfig {
 
     @Value("${OIDC_ISSUER_URI:}")
     private String oidcIssuerUri;
+
+    @Value("${OIDC_ALLOWED_CLIENTS:}")
+    private String oidcAllowedClients;
 
     @Value("${statstool.oidc.roles-claim:roles}")
     private String rolesClaim;
@@ -80,7 +91,17 @@ public class SecurityConfig {
     @Bean
     public JwtDecoder jwtDecoder() {
         if (oidcIssuerUri != null && !oidcIssuerUri.isBlank()) {
-            return NimbusJwtDecoder.withIssuerLocation(oidcIssuerUri).build();
+            NimbusJwtDecoder decoder = NimbusJwtDecoder.withIssuerLocation(oidcIssuerUri).build();
+            Set<String> clients = Arrays.stream(oidcAllowedClients.split(","))
+                .map(String::trim).filter(c -> !c.isEmpty()).collect(Collectors.toSet());
+            if (clients.isEmpty()) {
+                log.warn("OIDC_ALLOWED_CLIENTS not set — tokens issued to any client of {} are accepted", oidcIssuerUri);
+            } else {
+                log.info("OIDC tokens accepted only for clients {}", clients);
+                decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                    JwtValidators.createDefaultWithIssuer(oidcIssuerUri), new AllowedClientsValidator(clients)));
+            }
+            return decoder;
         }
         // No-op decoder — never called because oauth2ResourceServer is not configured
         // when OIDC is disabled.
