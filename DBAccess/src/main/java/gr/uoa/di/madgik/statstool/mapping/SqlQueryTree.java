@@ -247,8 +247,8 @@ public class SqlQueryTree {
         // project_classification row per programme code, so 1-3 rows per level1; a result has one
         // result_organization row per organisation, so several rows per country). The plain JOINs then repeat
         // the root row. COUNT(DISTINCT), MIN and MAX do not change with repeated rows; any other aggregate does
-        // (SUM inflated, AVG weighted by the repeats). Non-root aggregates are summed in the outer query
-        // (SUM(dN.cK)), so they are affected whatever their own function is. In that case each path from the
+        // (SUM inflated, AVG weighted by the repeats). Non-root aggregates are combined in the outer query
+        // (SUM/MIN/MAX(dN.cK), SUM/COUNT for avg), and sums are affected whatever their own function is. In that case each path from the
         // root is joined as ONE subquery, SELECT DISTINCT <first join key>, <columns the query uses> FROM <path>
         // WHERE <its AND filters>, so a root row meets exactly one row per distinct combination of grouped values.
         boolean dedupe = !directJoinedNodes.isEmpty()
@@ -341,6 +341,7 @@ public class SqlQueryTree {
         int derivedIdx = 0;
         // Track metadata for outer phase
         Set<Integer> derivedNonAggOrders = new HashSet<>();
+        Map<Integer, String> derivedAggByOrder = new HashMap<>();
         boolean anyAggregate = selects.stream().anyMatch(os -> os.select.toUpperCase(Locale.ROOT).contains("(") && !os.select.matches("\\s*\\w+\\.\\w+\\s*"));
 
         for (Map.Entry<Node, List<Select>> e : nonRootSelects.entrySet()) {
@@ -377,20 +378,28 @@ public class SqlQueryTree {
                 String usedAgg = (agg == null) ? "MIN" : ("count".equals(agg) ? "COUNT(DISTINCT" : agg.toUpperCase());
                 String tAliasForNode = subAliases.get(nd);
                 sub.append(", ");
+                String col = tAliasForNode + "." + targetCol;
                 if (agg == null) {
-                    sub.append(usedAgg).append("(").append(tAliasForNode).append(".").append(targetCol).append(")");
+                    sub.append(usedAgg).append("(").append(col).append(")");
                 } else if ("count".equals(agg)) {
-                    sub.append("COUNT(DISTINCT ").append(tAliasForNode).append(".").append(targetCol).append(")");
+                    sub.append("COUNT(DISTINCT ").append(col).append(")");
+                } else if (isAvg(agg)) {
+                    // AVG cannot be rebuilt from per-key averages: carry SUM and COUNT, divide in the outer query
+                    sub.append("SUM(").append(col).append(")");
                 } else {
-                    sub.append(usedAgg).append("(").append(tAliasForNode).append(".").append(targetCol).append(")");
+                    sub.append(usedAgg).append("(").append(col).append(")");
                 }
                 sub.append(" AS c").append(s.getOrder());
+                if (agg != null && isAvg(agg)) {
+                    sub.append(", COUNT(").append(col).append(") AS c").append(s.getOrder()).append("_n");
+                }
                 // map outer expression for this select order
                 String outerCol = dAlias + ".c" + s.getOrder();
                 outerExprByOrder.put(s.getOrder(), outerCol);
                 if (agg == null) {
                     derivedNonAggOrders.add(s.getOrder());
                 } else {
+                    derivedAggByOrder.put(s.getOrder(), agg);
                     anyAggregate = true;
                 }
             }
@@ -427,6 +436,9 @@ public class SqlQueryTree {
                 if (isDerivedGroupingCol && needGroupByDerived) {
                     selects.add(new OrderedSelect(ord, colRef));
                     if (!group.contains(colRef)) group.add(colRef);
+                } else if (derivedAggByOrder.containsKey(ord)) {
+                    // The subquery holds one value per root key; combine those values with the matching function
+                    selects.add(new OrderedSelect(ord, outerAggregate(derivedAggByOrder.get(ord), colRef)));
                 } else {
                     // If outer query performs GROUP BY, aggregate derived columns to satisfy SQL engines like Impala
                     String outerExpr = group.isEmpty() && !needGroupByDerived ? colRef : "SUM(" + colRef + ")";
@@ -860,6 +872,28 @@ public class SqlQueryTree {
             if (!e.node.selects.isEmpty() || hasNonRootSelect(e.node)) return true;
         }
         return false;
+    }
+
+    static boolean isAvg(String aggregate) {
+        return "avg".equals(aggregate.trim().toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Outer expression over a derived column that holds one pre-aggregated value per root key.
+     * sum and count add up (count is COUNT(DISTINCT) per key), min and max take the min/max of the per-key values,
+     * avg divides the summed SUM by the summed COUNT (the subquery adds the _n column), so it is the average over
+     * the related rows. Other functions (stddev, ...) are applied to the per-key values: exact when each root row
+     * has one related row, which is the case for the per-result indicator tables.
+     */
+    static String outerAggregate(String aggregate, String colRef) {
+        String a = aggregate.trim().toLowerCase(Locale.ROOT);
+        switch (a) {
+            case "sum": case "count": return "SUM(" + colRef + ")";
+            case "min": return "MIN(" + colRef + ")";
+            case "max": return "MAX(" + colRef + ")";
+            case "avg": return "CAST(SUM(" + colRef + ") AS DOUBLE) / NULLIF(SUM(" + colRef + "_n), 0)";
+            default: return a.toUpperCase(Locale.ROOT) + "(" + colRef + ")";
+        }
     }
 
     /** Aggregates whose result does not change when input rows are repeated ("count" is generated as COUNT(DISTINCT)). */

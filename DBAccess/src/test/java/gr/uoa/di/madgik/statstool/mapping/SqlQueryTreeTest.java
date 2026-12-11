@@ -167,15 +167,59 @@ public class SqlQueryTreeTest {
 
         // Should have derived join for child aggregate
         assertTrue(sql.contains("LEFT JOIN ("), "Expect a derived subquery for child aggregate");
-        // Since there is no GROUP BY in outer (no non-agg projections), derived col can be selected plainly
-        assertTrue(sql.matches("(?is)SELECT\\s+SUM\\(r0\\.id\\)\\s*,\\s*\\w+\\.c2\\s+FROM.*"),
-                "Derived aggregate column should appear plainly when no GROUP BY is required");
+        // No GROUP BY in the outer query, but the derived column must still be aggregated: a plain d1.c2 next to
+        // SUM(r0.id) is invalid SQL, and alone it returns one row per root row
+        assertTrue(sql.matches("(?is)SELECT\\s+SUM\\(r0\\.id\\)\\s*,\\s*SUM\\(\\w+\\.c2\\)\\s+FROM.*"),
+                "Derived aggregate column must be aggregated in the outer query: " + sql);
         // No GROUP BY clause expected in this scenario at the OUTER level (subquery may have one)
         int outerStart = sql.indexOf(" FROM result r0 ");
         String afterFrom = outerStart >= 0 ? sql.substring(outerStart) : sql;
         // Look for GROUP BY only after the main FROM to avoid matching the subquery's GROUP BY
         assertFalse(afterFrom.matches("(?is).*\\)\\s*\\w+\\s+ON[^;]*GROUP\\s+BY[^;]*;.*"),
                 "No outer GROUP BY expected when all projections are aggregates");
+    }
+
+    private String derivedAggSql(String agg, boolean grouped) {
+        List<Select> sels = new ArrayList<>();
+        if (grouped) sels.add(new Select("result.year", null, 1));
+        sels.add(new Select("result.project_results.value", agg, 2));
+        Query apiQuery = new Query(null, null, new ArrayList<>(), sels, "result", "test", 0, null, false);
+        ProfileConfiguration pc = buildProfile();
+        pc.fields.put("result.year", new Field("result", "year", "int"));
+        String sql = new SqlQueryBuilder(apiQuery, pc).getSqlQuery(new ArrayList<>(), null);
+        System.out.println("[DEBUG_LOG] SQL derived " + agg + (grouped ? " grouped" : "") + ": \n" + sql);
+        return sql;
+    }
+
+    @Test
+    public void derivedMaxMin_useMaxMinInOuterQuery() {
+        // Regression: the outer query wrapped every derived aggregate in SUM, so max/min returned a sum
+        for (boolean grouped : new boolean[]{true, false}) {
+            String max = derivedAggSql("max", grouped);
+            assertTrue(max.matches("(?is)SELECT.*MAX\\(d1\\.c(\\d+)\\)\\s+FROM.*MAX\\(t1\\.value\\) AS c\\1 .*"), max);
+            String min = derivedAggSql("MIN", grouped);
+            assertTrue(min.matches("(?is)SELECT.*MIN\\(d1\\.c(\\d+)\\)\\s+FROM.*MIN\\(t1\\.value\\) AS c\\1 .*"), min);
+            assertFalse(min.contains("SUM("), min);
+        }
+    }
+
+    @Test
+    public void derivedAvg_dividesSummedSumBySummedCount() {
+        for (boolean grouped : new boolean[]{true, false}) {
+            String sql = derivedAggSql("avg", grouped);
+            assertTrue(sql.matches("(?is)SELECT.*CAST\\(SUM\\(d1\\.c(\\d+)\\) AS DOUBLE\\) / NULLIF\\(SUM\\(d1\\.c\\1_n\\), 0\\)\\s+FROM.*"
+                    + "SUM\\(t1\\.value\\) AS c\\1, COUNT\\(t1\\.value\\) AS c\\1_n .*"), sql);
+            assertFalse(sql.contains("AVG("), sql);
+        }
+    }
+
+    @Test
+    public void derivedSumCount_stillSummed() {
+        String sum = derivedAggSql("sum", true);
+        assertTrue(sum.matches("(?is)SELECT.*SUM\\(d1\\.c2\\)\\s+FROM.*"), sum);
+        String count = derivedAggSql("count", true);
+        assertTrue(count.contains("COUNT(DISTINCT t1.value) AS c2"), count);
+        assertTrue(count.matches("(?is)SELECT.*SUM\\(d1\\.c2\\)\\s+FROM.*"), count);
     }
 
     @Test
