@@ -14,6 +14,8 @@ import com.zaxxer.hikari.HikariDataSource;
 
 import javax.sql.DataSource;
 import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
 
 @Configuration
 @EnableConfigurationProperties(DataSourceProperties.class)
@@ -23,6 +25,18 @@ public class DatasourceFactory {
 
     private static final String CONFIG_DB_ID = "config-db";
     private static final String CACHE_DB_ID  = "cache-db";
+    private static final String LEGACY_CACHE_ID = "cache";
+    private static final String HSQLDB_URL_PREFIX = "jdbc:hsqldb:";
+
+    static final String CACHE_DB_EXAMPLE = String.join("\n",
+        "spring:",
+        "  datasources:",
+        "    - id: cache-db",
+        "      url: jdbc:postgresql://<host>:<port>/statstool?currentSchema=cache",
+        "      driver-class-name: org.postgresql.Driver",
+        "      username: statstool",
+        "      password: <password>",
+        "The cache schema and tables are created by the cache section of db/init.sql.");
     private final Logger log = LogManager.getLogger(this.getClass());
 
     /**
@@ -43,7 +57,7 @@ public class DatasourceFactory {
         ds.setJdbcUrl(p.getUrl());
         ds.setUsername(p.getUsername());
         ds.setPassword(p.getPassword());
-        ds.setDriverClassName(p.getDriverClassName());
+        DynamicDataSourceRegistry.setDriverClass(ds, p);
         ds.setMaximumPoolSize(p.getMaxPoolSize() > 0 ? p.getMaxPoolSize() : 5);
         ds.setConnectionTimeout(p.getConnTimeoutMs() > 0 ? p.getConnTimeoutMs() : 20_000);
         log.info("Created config-db datasource: {}", p.getUrl());
@@ -61,14 +75,14 @@ public class DatasourceFactory {
             .findFirst()
             .orElseThrow(() -> new IllegalStateException(
                 "Required datasource '" + CACHE_DB_ID + "' not found in spring.datasources. " +
-                "Add it to config/application.yml."));
+                "Add it to config/application.yml, e.g.:\n" + CACHE_DB_EXAMPLE));
 
         HikariDataSource ds = new HikariDataSource();
         ds.setPoolName("pool-cache-db");
         ds.setJdbcUrl(p.getUrl());
         ds.setUsername(p.getUsername());
         ds.setPassword(p.getPassword());
-        ds.setDriverClassName(p.getDriverClassName());
+        DynamicDataSourceRegistry.setDriverClass(ds, p);
         ds.setMaximumPoolSize(p.getMaxPoolSize() > 0 ? p.getMaxPoolSize() : 10);
         ds.setConnectionTimeout(p.getConnTimeoutMs() > 0 ? p.getConnTimeoutMs() : 20_000);
         log.info("Created cache-db datasource: {}", p.getUrl());
@@ -84,9 +98,17 @@ public class DatasourceFactory {
     @Bean("routingDataSource")
     @Primary
     public DataSource routingDataSource(DataSourceProperties props, DynamicDataSourceRegistry registry) {
-        // Register all YAML datasources except config-db and cache-db immediately.
+        List<DataSourceProperty> legacy = props.getDataSources().stream()
+            .filter(DatasourceFactory::isLegacyCacheEntry)
+            .toList();
+        if (!legacy.isEmpty()) {
+            handleLegacyCacheEntries(props, legacy);
+        }
+
+        // Register all YAML datasources except config-db, cache-db and legacy HSQLDB cache entries.
         props.getDataSources().stream()
             .filter(p -> !CONFIG_DB_ID.equals(p.getId()) && !CACHE_DB_ID.equals(p.getId()))
+            .filter(p -> !isLegacyCacheEntry(p))
             .forEach(p -> {
                 registry.register(p);
                 log.info("Registered YAML datasource '{}'", p.getId());
@@ -98,5 +120,30 @@ public class DatasourceFactory {
         ds.setTargetDataSources(Collections.emptyMap());
         ds.afterPropertiesSet();
         return ds;
+    }
+
+    /** An entry from the HSQLDB file cache, replaced by the PostgreSQL 'cache-db' datasource. */
+    static boolean isLegacyCacheEntry(DataSourceProperty p) {
+        return LEGACY_CACHE_ID.equals(p.getId())
+            || (p.getUrl() != null && p.getUrl().startsWith(HSQLDB_URL_PREFIX));
+    }
+
+    /**
+     * Legacy entries are ignored with a warning when 'cache-db' is configured; otherwise startup
+     * fails with the configuration to add.
+     */
+    private void handleLegacyCacheEntries(DataSourceProperties props, List<DataSourceProperty> legacy) {
+        String ids = legacy.stream().map(p -> "'" + p.getId() + "'").collect(Collectors.joining(", "));
+        boolean cacheDbConfigured = props.getDataSources().stream()
+            .anyMatch(p -> CACHE_DB_ID.equals(p.getId()));
+        if (cacheDbConfigured) {
+            log.warn("Ignoring datasource(s) {} in spring.datasources: the HSQLDB cache was replaced " +
+                "by the PostgreSQL '{}' datasource. Remove them from config/application.yml.", ids, CACHE_DB_ID);
+            return;
+        }
+        throw new IllegalStateException(
+            "Datasource(s) " + ids + " in spring.datasources configure the HSQLDB cache, which was " +
+            "replaced by a PostgreSQL datasource with id '" + CACHE_DB_ID + "'. Remove them and add " +
+            "to config/application.yml:\n" + CACHE_DB_EXAMPLE);
     }
 }

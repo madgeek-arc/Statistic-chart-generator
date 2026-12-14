@@ -1,6 +1,6 @@
 # Cache Lifecycle
 
-The cache stores query results in a persistent HSQLDB file database (`/tmp/cache`) and serves them directly to API callers, avoiding round-trips to the main datasource (PostgreSQL / Impala). This document describes the cache schema, the update/promote/trickle cycle, the priority queue, and the admin endpoints.
+The cache stores query results in the `cache` schema of a PostgreSQL database (the `cache-db` datasource) and serves them directly to API callers, avoiding round-trips to the main datasource (PostgreSQL / Impala). This document describes the cache schema, the update/promote/trickle cycle, the priority queue, and the admin endpoints.
 
 ---
 
@@ -197,19 +197,28 @@ statstool:
       time:    10800     # default maxSeconds passed to updateCache (3 hours)
 ```
 
-The HSQLDB cache datasource must be configured separately:
+The cache lives in the `cache` schema of a PostgreSQL database, configured as the `cache-db` datasource:
 
 ```yaml
 spring:
   datasources:
-    - id: cache
-      url: jdbc:hsqldb:file:/tmp/cache
-      driver-class-name: org.hsqldb.jdbcDriver
-      username: sa
-      password:
+    - id: cache-db
+      url: jdbc:postgresql://<host>:<port>/statstool?currentSchema=cache
+      driver-class-name: org.postgresql.Driver
+      username: statstool
+      password: <password>
 ```
 
-The cache file persists across restarts. Schema migrations run automatically on startup (`postInit()`), so existing cache volumes are upgraded without data loss.
+The schema and tables are not created at startup: run the cache section of `db/init.sql` once on that database.
+
+### Upgrading from the HSQLDB cache
+
+Older configs define the cache as an HSQLDB file datasource (`id: cache`, `jdbc:hsqldb:` URL). The HSQLDB driver is no longer shipped. To upgrade:
+
+1. Replace the `cache` entry with the `cache-db` entry above.
+2. Run the cache section of `db/init.sql` on that database.
+
+Old cache contents are not migrated; the cache refills as queries run. At startup, a leftover HSQLDB entry is ignored with a warning when `cache-db` is configured; without `cache-db`, startup fails with a message showing the entry to add.
 
 ---
 
