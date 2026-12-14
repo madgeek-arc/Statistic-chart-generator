@@ -22,7 +22,7 @@ import java.util.TreeMap;
 
 /**
  * Reads the configuration from files: a profile registry (JSON array of profiles, each naming its mapping file
- * in "file") and a named-queries properties file. Paths are Spring resource locations (file:, classpath:).
+ * in "file" or carrying it inline in "mappingContent") and a named-queries properties file. Paths are Spring resource locations (file:, classpath:).
  * Profiles that name the same file share that mapping, listed under the file's name without extension.
  * Files are re-read on every call, so a reload picks up changes.
  */
@@ -55,7 +55,16 @@ public class FileConfigSource implements ConfigSource {
         }
         for (MappingProfile p : profiles) {
             if (p.getFile() == null) {
-                continue; // the profile carries its mapping inline ("mappingContent")
+                if (p.getMappingName() != null) {
+                    throw new IllegalStateException("Profile '" + p.getName() + "' points to mapping '" +
+                        p.getMappingName() + "', which only exists in the config DB; with file-based configuration " +
+                        "give the mapping file in \"file\".");
+                }
+                if (p.getContent() == null) {
+                    throw new IllegalStateException(
+                        "Profile '" + p.getName() + "' has neither \"file\" nor \"mappingContent\".");
+                }
+                continue;
             }
             try (InputStream in = resourceLoader.getResource(p.getFile()).getInputStream()) {
                 p.setContent(objectMapper.readValue(in, Mapping.class));

@@ -35,6 +35,11 @@ public class DynamicDataSourceRegistry {
         log.info("Registered datasource '{}'", props.getId());
     }
 
+    /** Checks that a pool can be built for these settings (e.g. the JDBC driver loads), without connecting. */
+    public void validate(DataSourceProperty props) {
+        buildPool(props).close();
+    }
+
     /** Close and remove a datasource pool. No-op if the ID is unknown. */
     public void deregister(String id) {
         HikariDataSource ds = pools.remove(id);

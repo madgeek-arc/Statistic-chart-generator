@@ -6,17 +6,20 @@ A profile is the logical schema between API callers and the physical DB. It defi
 
 ## Storage
 
-Profiles, mappings and named queries come from one of two sources, chosen at startup by two settings:
+Profiles, mappings and named queries come from one of two sources, chosen at startup by `statstool.config.source`
+(env var `STATSTOOL_CONFIG_SOURCE`):
 
-| `statstool.mappings.file.path` and `statstool.namedqueries.path` | Source |
+| `statstool.config.source` | Source |
 |---|---|
-| both set | **files**: the profile registry (`mappings.json` + one file per mapping, see [File Structure](#file-structure)) and a `.properties` file of named queries |
-| neither set | **config DB** (`config-db` datasource), described below |
-| only one set | startup fails, naming the missing setting |
+| `db` (default) | **config DB** (`config-db` datasource), described below. `statstool.mappings.file.path` / `statstool.namedqueries.path` are ignored, with a startup warning if set |
+| `file` | **files**: the profile registry `statstool.mappings.file.path` (`mappings.json` + one file per mapping, see [File Structure](#file-structure)) and the named queries `.properties` file `statstool.namedqueries.path`. Both paths are required |
+| anything else | startup fails |
 
 The startup log states the active source (`Configuration source: files (...)` or `Configuration source: database (config-db)`).
 
-**Files.** Paths are Spring resource locations (`file:...`, `classpath:...`). `config-db` is not used and need not be configured;
+**Files.** Paths are Spring resource locations (`file:...`, `classpath:...`); give each profile's `file` as a full
+`file:` path, since it is not resolved relative to `mappings.json`. A profile carries its mapping in `file` or inline
+in `mappingContent`; a profile with neither, or one that names a config-DB mapping (`"mapping"`), stops startup. `config-db` is not used and need not be configured;
 datasources come only from `spring.datasources`. The `/config` read endpoints return what the files define: each distinct
 mapping file is a shared mapping named after the file without extension (`file:/config/elastic.json` → `elastic`), and
 profiles report it as `mapping`. Writes to `/config` answer **409 Conflict**. `POST /config/profiles/reload` and
