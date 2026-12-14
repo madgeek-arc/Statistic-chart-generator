@@ -213,18 +213,46 @@ class MultiSeriesCategoryOrderTest {
             singleHighCharts(oneSeries, SupportedChartTypes.line, null, false).getxAxis_categories());
     }
 
-    @Test
-    void drilldownKeepsItsOrder() throws Exception {
-        // With drilldown the roles of the two group-by columns swap and the series follow the categories by
-        // position, so nothing is reordered.
-        Result result = resultOf(
+    /** Drilldown rows put the series in the second column and the year in the third. */
+    private static Result seriesByYear() {
+        return resultOf(
             Arrays.asList("1", "A", "2008"), Arrays.asList("2", "A", "2006"),
             Arrays.asList("3", "B", "2007"));
+    }
 
-        HighChartsJsonResponse response = singleHighCharts(result, SupportedChartTypes.line, null, true);
+    @Test
+    void lineWithDrilldownIsSorted() throws Exception {
+        // line/area/treemap with drilldown produce plain series (no drilldown data), so they are sorted too
+        for (SupportedChartTypes type : Arrays.asList(SupportedChartTypes.line, SupportedChartTypes.area)) {
+            HighChartsJsonResponse response = singleHighCharts(seriesByYear(), type, null, true);
 
-        assertEquals(Arrays.asList("2008", "2006", "2007"), response.getxAxis_categories());
-        assertEquals(Arrays.asList(1, 2, null), ints(values(response, 0)));
+            assertEquals(Arrays.asList("2006", "2007", "2008"), response.getxAxis_categories(), type.name());
+            assertEquals(Arrays.asList("A", "B"), response.getDataSeriesNames(), type.name());
+            assertEquals(Arrays.asList(2, null, 1), ints(values(response, 0)), type.name());
+            assertEquals(Arrays.asList(null, 3, null), ints(values(response, 1)), type.name());
+            assertNull(response.getDrilldown(), type.name());
+        }
+    }
+
+    @Test
+    void lineWithDrilldownKeepsOrderWhenOrderedByValue() throws Exception {
+        assertEquals(Arrays.asList("2008", "2006", "2007"),
+            singleHighCharts(seriesByYear(), SupportedChartTypes.line, "yaxis", true).getxAxis_categories());
+    }
+
+    @Test
+    void barWithDrilldownIsUnchanged() throws Exception {
+        // bar/column with drilldown match drilldown series to slices by position
+        ObjectMapper json = new ObjectMapper();
+        for (SupportedChartTypes type : Arrays.asList(SupportedChartTypes.bar, SupportedChartTypes.column)) {
+            String before = json.writeValueAsString(new HighChartsDataFormatter().toJsonResponse(
+                Collections.singletonList(seriesByYear()), Collections.singletonList(type),
+                Collections.singletonList("chart"), true));
+            String after = json.writeValueAsString(singleHighCharts(seriesByYear(), type, null, true));
+
+            assertTrue(before.contains("drilldown"), before);
+            assertEquals(before, after, type.name());
+        }
     }
 
     @Test
