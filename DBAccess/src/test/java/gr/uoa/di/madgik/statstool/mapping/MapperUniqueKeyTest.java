@@ -37,7 +37,7 @@ class MapperUniqueKeyTest {
         ConfigRepository repo = mock(ConfigRepository.class);
         when(repo.loadProfiles()).thenReturn(profiles);
         Mapper m = new Mapper();
-        java.lang.reflect.Field f = Mapper.class.getDeclaredField("configRepository");
+        java.lang.reflect.Field f = Mapper.class.getDeclaredField("configSource");
         f.setAccessible(true);
         f.set(m, repo);
         m.reload();

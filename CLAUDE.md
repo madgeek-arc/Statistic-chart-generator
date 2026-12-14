@@ -68,7 +68,7 @@ Configured in `DBAccess/src/main/resources/application.yml` (template) and overr
 - `GET /prometheus` — Prometheus metrics
 - Chart/data endpoints on `ChartDataFormatterRestController`
 - Schema endpoints on `SchemaController`
-- Profiles / mappings / datasources / named queries on `ConfigController` (`/config/...`). A mapping is stored once (`statstool_mapping`, `/config/mappings`) and profiles point to it by name (`mapping`), or keep their own copy (`mappingContent`). `GET /config/profiles/{name}` returns the same body `PUT /config/profiles/{name}` takes (a PUT replaces all metadata too). See `docs/Profiles.md` "Storage"
+- Profiles / mappings / datasources / named queries on `ConfigController` (`/config/...`). A mapping is stored once (`statstool_mapping`, `/config/mappings`) and profiles point to it by name (`mapping`), or keep their own copy (`mappingContent`). `GET /config/profiles/{name}` returns the same body `PUT /config/profiles/{name}` takes (a PUT replaces all metadata too). Setting both `statstool.mappings.file.path` and `statstool.namedqueries.path` reads this configuration from files instead (no `config-db` needed; `/config` writes answer 409). See `docs/Profiles.md` "Storage"
 - Cache management on `CacheController`: `updateCache`, `stopUpdate`, `promoteCache`, `trickleUpdate`, `dropCache`, `invalidate`, `stats`
 
 Sample JSON request payloads are in `Application/src/main/resources/public/jsonFiles/`.

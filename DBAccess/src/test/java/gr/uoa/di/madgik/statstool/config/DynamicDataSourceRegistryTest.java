@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DynamicDataSourceRegistryTest {
 
@@ -38,5 +40,14 @@ class DynamicDataSourceRegistryTest {
         registry.register(props("b.public", "  "));
         assertNull(((HikariDataSource) registry.get("a.public")).getConnectionInitSql());
         assertNull(((HikariDataSource) registry.get("b.public")).getConnectionInitSql());
+    }
+
+    @Test
+    void missingDriverNamesTheDatasource() {
+        DataSourceProperty p = props("broken.public", null);
+        p.setDriverClassName("com.example.MissingDriver");
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> registry.register(p));
+        assertTrue(e.getMessage().contains("'broken.public'"), e.getMessage());
+        assertTrue(e.getMessage().contains("com.example.MissingDriver"), e.getMessage());
     }
 }

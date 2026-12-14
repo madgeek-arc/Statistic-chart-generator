@@ -58,13 +58,31 @@ public class DynamicDataSourceRegistry {
         return Collections.unmodifiableSet(pools.keySet());
     }
 
+    /**
+     * Sets the pool's JDBC driver class, replacing Hikari's generic load failure with one that
+     * names the datasource.
+     */
+    static void setDriverClass(HikariDataSource ds, DataSourceProperty props) {
+        String driver = props.getDriverClassName();
+        try {
+            ds.setDriverClassName(driver);
+        } catch (RuntimeException e) {
+            if (driver == null) {
+                throw e;
+            }
+            throw new IllegalStateException(
+                "Datasource '" + props.getId() + "' (" + props.getUrl() + "): JDBC driver class '"
+                    + driver + "' is not on the classpath.", e);
+        }
+    }
+
     private HikariDataSource buildPool(DataSourceProperty props) {
         HikariDataSource ds = new HikariDataSource();
         ds.setPoolName("pool-" + props.getId());
         ds.setJdbcUrl(props.getUrl());
         ds.setUsername(props.getUsername());
         ds.setPassword(props.getPassword());
-        ds.setDriverClassName(props.getDriverClassName());
+        setDriverClass(ds, props);
         ds.setMaximumPoolSize(props.getMaxPoolSize() > 0 ? props.getMaxPoolSize() : DEFAULT_POOL_SIZE);
         ds.setConnectionTimeout(props.getConnTimeoutMs() > 0 ? props.getConnTimeoutMs() : DEFAULT_CONN_TIMEOUT);
         if (props.getConnectionInitSql() != null && !props.getConnectionInitSql().isBlank()) {
