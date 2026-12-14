@@ -209,14 +209,14 @@ spring:
       password: <password>
 ```
 
-The schema and tables are not created at startup: run the cache section of `db/init.sql` once on that database.
+The `cache` schema must exist before startup, and the datasource user needs `CREATE` on it (`CREATE SCHEMA cache`, or the cache section of `db/init.sql`). The cache tables are created at startup. Keep `currentSchema=cache` in the URL: the tables are unqualified, so without it they are created in `public`.
 
 ### Upgrading from the HSQLDB cache
 
 Older configs define the cache as an HSQLDB file datasource (`id: cache`, `jdbc:hsqldb:` URL). The HSQLDB driver is no longer shipped. To upgrade:
 
 1. Replace the `cache` entry with the `cache-db` entry above.
-2. Run the cache section of `db/init.sql` on that database.
+2. Create the `cache` schema in that database (`CREATE SCHEMA cache`).
 
 Old cache contents are not migrated; the cache refills as queries run. At startup, a leftover HSQLDB entry is ignored with a warning when `cache-db` is configured; without `cache-db`, startup fails with a message showing the entry to add.
 
