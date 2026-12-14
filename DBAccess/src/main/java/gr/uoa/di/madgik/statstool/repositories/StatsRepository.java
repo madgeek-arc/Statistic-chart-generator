@@ -134,7 +134,7 @@ public class StatsRepository {
             long execStart = System.currentTimeMillis();
             try (Connection connection = dataSource.getConnection();
                  PreparedStatement st = connection.prepareStatement(sql)) {
-                st.setFetchSize(10000);
+                setFetchSizeHint(st);
                 int index = 1;
                 if (params != null) {
                     for (Object param : params) {
@@ -147,6 +147,18 @@ public class StatsRepository {
                     return new TimedResult(result, execTimeMs, 0);
                 }
             }
+        }
+    }
+
+    /**
+     * Asks the driver to fetch 10000 rows per round trip, which cuts large Hive/Impala results from hundreds of
+     * round trips to a few. The fetch size is only a hint; drivers that reject it run the query with their default.
+     */
+    private void setFetchSizeHint(PreparedStatement st) throws SQLException {
+        try {
+            st.setFetchSize(10000);
+        } catch (SQLFeatureNotSupportedException | UnsupportedOperationException e) {
+            log.debug("JDBC driver does not support setFetchSize; using its default fetch size");
         }
     }
 
