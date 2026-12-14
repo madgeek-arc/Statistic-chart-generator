@@ -95,6 +95,17 @@ public class StatsRepositoryBindingTest {
     }
 
     @Test
+    void runsWhenDriverRejectsFetchSize() throws Exception {
+        doThrow(new UnsupportedOperationException("Unsupported Operation")).when(ps).setFetchSize(anyInt());
+        newRepo().executeQuery("SELECT 1", Collections.emptyList(), "elastic.public");
+
+        doThrow(new SQLFeatureNotSupportedException()).when(ps).setFetchSize(anyInt());
+        newRepo().executeQuery("SELECT 2", Collections.emptyList(), "elastic.public");
+
+        verify(ps, times(2)).executeQuery();
+    }
+
+    @Test
     void bindsZeroParams_executesWithoutSetters() throws Exception {
         StatsRepository repo = newRepo();
         String sql = "SELECT 1"; // no placeholders
