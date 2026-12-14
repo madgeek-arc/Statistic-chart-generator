@@ -206,6 +206,10 @@ public class HighChartsDataFormatter extends DataFormatter {
                 xAxis_categories.put(xValueA, xAxis_categories.size());
         }
 
+        // Drilldown and pie series are matched to the categories by position, so only plain series are reordered.
+        if (!isDrilldown && chartType != SupportedChartTypes.pie)
+            xAxis_categories = orderCategories(xAxis_categories, groupByMap.size());
+
         switch (chartType) {
             case area:
             case line:

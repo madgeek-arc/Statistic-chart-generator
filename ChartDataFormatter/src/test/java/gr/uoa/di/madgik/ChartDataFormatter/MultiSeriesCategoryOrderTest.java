@@ -1,5 +1,6 @@
 package gr.uoa.di.madgik.ChartDataFormatter;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import gr.uoa.di.madgik.ChartDataFormatter.DataFormatter.DataFormatter.DataFormationException;
 import gr.uoa.di.madgik.ChartDataFormatter.DataFormatter.EChartsDataFormatter;
 import gr.uoa.di.madgik.ChartDataFormatter.DataFormatter.GoogleChartsDataFormatter;
@@ -165,6 +166,102 @@ class MultiSeriesCategoryOrderTest {
         assertEquals(Arrays.asList(null, 1, null, 2), values(response, s1).stream().map(v -> v == null ? null : v.intValue()).toList());
         assertEquals(Arrays.asList(null, null, 3, null), values(response, b).stream().map(v -> v == null ? null : v.intValue()).toList());
         assertEquals(Arrays.asList(4, null, null, null), values(response, c).stream().map(v -> v == null ? null : v.intValue()).toList());
+    }
+
+    /** One query grouped by year and series: "B" has 2007, which "A" lacks, so first-seen order is 2006, 2008, 2007. */
+    private static Result yearBySeries() {
+        return resultOf(
+            Arrays.asList("1", "2006", "A"), Arrays.asList("2", "2008", "A"),
+            Arrays.asList("3", "2006", "B"), Arrays.asList("4", "2007", "B"));
+    }
+
+    private static HighChartsJsonResponse singleHighCharts(Result result, SupportedChartTypes type, String orderBy,
+                                                          boolean drilldown) throws DataFormationException {
+        HighChartsDataFormatter formatter = new HighChartsDataFormatter();
+        formatter.orderBy(orderBy);
+        return formatter.toJsonResponse(Collections.singletonList(result), Collections.singletonList(type),
+            Collections.singletonList("chart"), drilldown);
+    }
+
+    private static List<Integer> ints(List<Number> values) {
+        return values.stream().map(v -> v == null ? null : v.intValue()).toList();
+    }
+
+    @Test
+    void singleQueryWithTwoGroupBysIsSorted() throws Exception {
+        HighChartsJsonResponse response = singleHighCharts(yearBySeries(), SupportedChartTypes.line, null, false);
+
+        assertEquals(Arrays.asList("2006", "2007", "2008"), response.getxAxis_categories());
+        assertEquals(Arrays.asList("A", "B"), response.getDataSeriesNames());
+        assertEquals(Arrays.asList(1, null, 2), ints(values(response, 0)));
+        assertEquals(Arrays.asList(3, 4, null), ints(values(response, 1)));
+    }
+
+    @Test
+    void singleQueryWithTwoGroupBysKeepsOrderOtherwise() throws Exception {
+        List<String> firstSeen = Arrays.asList("2006", "2008", "2007");
+        assertEquals(firstSeen,
+            singleHighCharts(yearBySeries(), SupportedChartTypes.line, "yaxis", false).getxAxis_categories());
+        assertEquals(firstSeen,
+            new HighChartsDataFormatter().toJsonResponse(Collections.singletonList(yearBySeries()),
+                Collections.singletonList(SupportedChartTypes.line), Collections.singletonList("chart"), false)
+                .getxAxis_categories());
+
+        // one series only
+        Result oneSeries = resultOf(Arrays.asList("1", "2008", "A"), Arrays.asList("2", "2006", "A"));
+        assertEquals(Arrays.asList("2008", "2006"),
+            singleHighCharts(oneSeries, SupportedChartTypes.line, null, false).getxAxis_categories());
+    }
+
+    @Test
+    void drilldownKeepsItsOrder() throws Exception {
+        // With drilldown the roles of the two group-by columns swap and the series follow the categories by
+        // position, so nothing is reordered.
+        Result result = resultOf(
+            Arrays.asList("1", "A", "2008"), Arrays.asList("2", "A", "2006"),
+            Arrays.asList("3", "B", "2007"));
+
+        HighChartsJsonResponse response = singleHighCharts(result, SupportedChartTypes.line, null, true);
+
+        assertEquals(Arrays.asList("2008", "2006", "2007"), response.getxAxis_categories());
+        assertEquals(Arrays.asList(1, 2, null), ints(values(response, 0)));
+    }
+
+    @Test
+    void pieWithTwoGroupBysIsUnchanged() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        String before = json.writeValueAsString(new HighChartsDataFormatter().toJsonResponse(
+            Collections.singletonList(yearBySeries()), Collections.singletonList(SupportedChartTypes.pie),
+            Collections.singletonList("chart"), false));
+        String after = json.writeValueAsString(singleHighCharts(yearBySeries(), SupportedChartTypes.pie, null, false));
+
+        assertTrue(before.contains("2008"), before);
+
+        assertEquals(before, after);
+    }
+
+    @Test
+    void eChartsSingleQueryWithTwoGroupBysIsSorted() throws Exception {
+        EChartsDataFormatter formatter = new EChartsDataFormatter();
+        formatter.orderBy(null);
+        EChartsJsonResponse response = formatter.toJsonResponse(Collections.singletonList(yearBySeries()),
+            Collections.singletonList(SupportedChartTypes.line), Collections.singletonList("chart"));
+
+        assertEquals(Arrays.asList("2006", "2007", "2008"), response.getxAxis_categories());
+        assertEquals(Arrays.asList(3, 4, null), ints(((ArrayOfValues) response.getDataSeries().get(1)).getData()));
+    }
+
+    @Test
+    void googleChartsSingleQueryWithTwoGroupBysIsSorted() throws Exception {
+        GoogleChartsDataFormatter formatter = new GoogleChartsDataFormatter();
+        formatter.orderBy(null);
+        GoogleChartsJsonResponse response = formatter.toJsonResponse(Collections.singletonList(yearBySeries()),
+            Collections.singletonList(SupportedChartTypes.line), Collections.singletonList("chart"));
+
+        assertEquals(Arrays.asList("2006", "2007", "2008"),
+            response.getDataTable().stream().map(row -> row.get(0)).toList());
+        assertEquals("4", String.valueOf(response.getDataTable().get(1).get(2))); // B, 2007
+        assertNull(response.getDataTable().get(1).get(1));                        // A has no 2007
     }
 
     @Test
