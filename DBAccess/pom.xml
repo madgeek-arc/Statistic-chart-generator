@@ -72,6 +72,15 @@
     <artifactId>commons-lang3</artifactId>
   </dependency>
 
+  <!-- Elasticsearch JDBC driver -->
+  <!-- Configure datasources with: url=jdbc:elastic://host:9200 -->
+  <!--                              driver-class-name=gr.uoa.di.madgik.elastic.Driver -->
+  <dependency>
+    <groupId>gr.uoa.di.madgik</groupId>
+    <artifactId>elastic-jdbc</artifactId>
+    <version>1.0.2-SNAPSHOT</version>
+  </dependency>
+
   <!-- Testing -->
   <dependency>
     <groupId>org.springframework.boot</groupId>
