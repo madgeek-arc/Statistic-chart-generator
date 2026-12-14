@@ -6,7 +6,9 @@ import gr.uoa.di.madgik.statstool.domain.Result;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -22,14 +24,39 @@ public abstract class DataFormatter {
 
     /**
      * Sets the request's ordering. When it orders by x (null, blank or "xaxis"), the x-axis categories of a
-     * multi-series response are sorted numerically if all of them are plain numbers (e.g. years); otherwise
-     * they keep the order in which they first appear in the results.
+     * response with several series are sorted numerically if all of them are plain numbers (e.g. years);
+     * otherwise they keep the order in which they first appear in the results.
      *
      * @return this formatter
      */
     public DataFormatter orderBy(String orderBy) {
         this.sortNumericCategories = orderBy == null || orderBy.trim().isEmpty() || "xaxis".equals(orderBy);
         return this;
+    }
+
+    /**
+     * Whether categories shared by {@code seriesCount} series are sorted numerically: the request orders by x,
+     * there are at least two series and every category is a plain number. Series contribute their x values in
+     * their own order, so without sorting a value missing from the first series lands after the others.
+     */
+    protected boolean sortsNumerically(Collection<String> categories, int seriesCount) {
+        return sortNumericCategories && seriesCount > 1 && !categories.isEmpty()
+            && categories.stream().allMatch(c -> c != null && PLAIN_NUMBER.matcher(c).matches());
+    }
+
+    /**
+     * The categories in display order: numerically sorted when {@link #sortsNumerically} allows it, otherwise
+     * unchanged. The map values are left as they are.
+     */
+    protected LinkedHashMap<String, Integer> orderCategories(LinkedHashMap<String, Integer> categories, int seriesCount) {
+        if (!sortsNumerically(categories.keySet(), seriesCount)) {
+            return categories;
+        }
+        LinkedHashMap<String, Integer> sorted = new LinkedHashMap<>();
+        categories.keySet().stream()
+            .sorted(Comparator.comparing(BigDecimal::new))
+            .forEach(c -> sorted.put(c, categories.get(c)));
+        return sorted;
     }
     /**
      * Objects of the dbAccessResults and chartsType Lists are <i>supposed</i> to be matched 1-1.
@@ -67,10 +94,7 @@ public abstract class DataFormatter {
 
         if(sort)
             xAxis_Categories.sort(String::compareToIgnoreCase);
-        else if (sortNumericCategories && dbAccessResults.size() > 1
-                && xAxis_Categories.stream().allMatch(c -> c != null && PLAIN_NUMBER.matcher(c).matches()))
-            // Each series contributes its x values in its own order, so a value missing from the first
-            // series would otherwise land after the others.
+        else if (sortsNumerically(xAxis_Categories, dbAccessResults.size()))
             xAxis_Categories.sort(Comparator.comparing(BigDecimal::new));
 
         return xAxis_Categories;

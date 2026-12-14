@@ -208,6 +208,9 @@ public class GoogleChartsDataFormatter extends DataFormatter {
                 xAxis_categories.put(xValueA, xAxis_categories.size());
         }
 
+        if (chartType != SupportedChartTypes.pie)
+            xAxis_categories = orderCategories(xAxis_categories, groupByMap.size());
+
         List<List<Object>> formattedDataTable = new ArrayList<>();
         ArrayList<String> headerValuesArray = new ArrayList<>();
         headerValuesArray.add(null);
