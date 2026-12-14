@@ -40,6 +40,29 @@ function formatIfNumeric(data) {
     }
 }
 
+// With several series, the x-axis categories are the union of each series' x values in order of
+// first appearance, so a value missing from the first series lands at the end (e.g. 2006, 2008,
+// ..., 2023, 2007, 2024). When every category is a plain number (years), sort them ascending and
+// move every series' values along. Only when the request orders by x (orderBy null/"xaxis"):
+// "yaxis", "stacked" and "pinned" order by value and are left alone. Single-series charts and
+// text categories also keep the server's order.
+function sortNumericCategories(responseData, orderBy) {
+    if (orderBy && orderBy.trim() !== "" && orderBy !== "xaxis") return;
+    // drilldown series are matched to series[0].data by position (convertToValidHighchartJson)
+    if (Array.isArray(responseData.drilldown) && responseData.drilldown.length > 0) return;
+    const cats = responseData.xAxis_categories;
+    const series = responseData.series;
+    if (!Array.isArray(cats) || cats.length < 2 || !Array.isArray(series) || series.length < 2) return;
+    if (!cats.every(c => c !== null && /^[-+]?\d+(\.\d+)?$/.test(String(c)))) return;
+    // every series must be index-aligned with the categories, or reordering would misplace values
+    if (!series.every(s => Array.isArray(s.data) && s.data.length === cats.length)) return;
+
+    const order = cats.map((c, i) => i).sort((a, b) => parseFloat(cats[a]) - parseFloat(cats[b]));
+    if (order.every((idx, pos) => idx === pos)) return;
+    responseData.xAxis_categories = order.map(i => cats[i]);
+    series.forEach(s => { s.data = order.map(i => s.data[i]); });
+}
+
 // Reads the locale's actual decimal/group separator via formatToParts, since some locales
 // (e.g. it-IT) omit the group separator for small numbers, making it unsafe to guess by
 // formatting a small number and reading a character position.
@@ -332,6 +355,7 @@ function handleChartDataFormatterResponse(responseData, originalDataJSONobj, Cha
     if (DEBUGMODE) console.log("Got from CDF: ", responseData);
 
     if (libraryType !== "GoogleCharts") { // GoogleCharts does not respond with the following transformations.
+        sortNumericCategories(responseData, ChartDataFormatterReadyJSONobj?.orderBy);
         // If x-axis labels are numeric, format them using user locale
         responseData.xAxis_categories = responseData.xAxis_categories?.map(x => formatIfNumeric(x))
         responseData.dataSeriesNames = responseData.dataSeriesNames?.map(x => formatIfNumeric(x))
