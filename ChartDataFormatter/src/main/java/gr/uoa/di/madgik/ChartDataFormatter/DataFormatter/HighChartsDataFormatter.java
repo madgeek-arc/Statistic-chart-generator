@@ -206,10 +206,6 @@ public class HighChartsDataFormatter extends DataFormatter {
                 xAxis_categories.put(xValueA, xAxis_categories.size());
         }
 
-        // Drilldown and pie series are matched to the categories by position, so only plain series are reordered.
-        if (!isDrilldown && chartType != SupportedChartTypes.pie)
-            xAxis_categories = orderCategories(xAxis_categories, groupByMap.size());
-
         switch (chartType) {
             case area:
             case line:
@@ -270,6 +266,10 @@ public class HighChartsDataFormatter extends DataFormatter {
     }
 
     private HighChartsJsonResponse HCDoubleGroupByNoDrilldown(SupportedChartTypes chartType, LinkedHashMap<String, Integer> xAxis_categories, LinkedHashMap<String, HashMap<String, String>> groupByMap, ArrayList<AbsData> dataSeries, ArrayList<String> dataSeriesTypes) {
+        // Values are looked up by category below, so the categories can be reordered. The drilldown variant
+        // (bar/column with drilldown, pie) matches drilldown series to slices by position and is not reordered.
+        xAxis_categories = orderCategories(xAxis_categories, groupByMap.size());
+
         for (HashMap<String, String> XValueToYValueMapping : groupByMap.values()) {
 
             ArrayList<Number> yValuesArray = new ArrayList<>();
