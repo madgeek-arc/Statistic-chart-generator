@@ -6,13 +6,31 @@ import gr.uoa.di.madgik.statstool.domain.Result;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * An abstract class that should be extended by each Chart Library Formatter.
  */
 public abstract class DataFormatter {
+
+    private static final Pattern PLAIN_NUMBER = Pattern.compile("^[-+]?\\d+(\\.\\d+)?$");
+
+    private boolean sortNumericCategories;
+
+    /**
+     * Sets the request's ordering. When it orders by x (null, blank or "xaxis"), the x-axis categories of a
+     * multi-series response are sorted numerically if all of them are plain numbers (e.g. years); otherwise
+     * they keep the order in which they first appear in the results.
+     *
+     * @return this formatter
+     */
+    public DataFormatter orderBy(String orderBy) {
+        this.sortNumericCategories = orderBy == null || orderBy.trim().isEmpty() || "xaxis".equals(orderBy);
+        return this;
+    }
     /**
      * Objects of the dbAccessResults and chartsType Lists are <i>supposed</i> to be matched 1-1.
      *
@@ -49,6 +67,11 @@ public abstract class DataFormatter {
 
         if(sort)
             xAxis_Categories.sort(String::compareToIgnoreCase);
+        else if (sortNumericCategories && dbAccessResults.size() > 1
+                && xAxis_Categories.stream().allMatch(c -> c != null && PLAIN_NUMBER.matcher(c).matches()))
+            // Each series contributes its x values in its own order, so a value missing from the first
+            // series would otherwise land after the others.
+            xAxis_Categories.sort(Comparator.comparing(BigDecimal::new));
 
         return xAxis_Categories;
     }

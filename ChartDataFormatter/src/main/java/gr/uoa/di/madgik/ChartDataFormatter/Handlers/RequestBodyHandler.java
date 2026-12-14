@@ -106,7 +106,9 @@ public class RequestBodyHandler {
 
                     HighChartsJsonResponse highChartsJsonResponse;
                     try {
-                        highChartsJsonResponse = new HighChartsDataFormatter().toJsonResponse(statsServiceResults,
+                        HighChartsDataFormatter formatter = new HighChartsDataFormatter();
+                        formatter.orderBy(requestJson.getOrderBy());
+                        highChartsJsonResponse = formatter.toJsonResponse(statsServiceResults,
                                 requestJson.getChartTypes(), requestJson.getChartNames(), requestJson.isDrilldown());
 
                     }catch (DataFormatter.DataFormationException e){
@@ -123,7 +125,9 @@ public class RequestBodyHandler {
 
                     GoogleChartsJsonResponse googleChartsJsonResponse;
                     try{
-                        googleChartsJsonResponse = new GoogleChartsDataFormatter().toJsonResponse(statsServiceResults,
+                        GoogleChartsDataFormatter formatter = new GoogleChartsDataFormatter();
+                        formatter.orderBy(requestJson.getOrderBy());
+                        googleChartsJsonResponse = formatter.toJsonResponse(statsServiceResults,
                                 requestJson.getChartTypes(), requestJson.getChartNames());
 
                     } catch (DataFormatter.DataFormationException e) {
@@ -141,7 +145,9 @@ public class RequestBodyHandler {
 
                     EChartsJsonResponse eChartsJsonResponse;
                     try {
-                        eChartsJsonResponse = new EChartsDataFormatter().toJsonResponse(statsServiceResults,
+                        EChartsDataFormatter formatter = new EChartsDataFormatter();
+                        formatter.orderBy(requestJson.getOrderBy());
+                        eChartsJsonResponse = formatter.toJsonResponse(statsServiceResults,
                                 requestJson.getChartTypes(), requestJson.getChartNames());
 
                     }catch (DataFormatter.DataFormationException e){
