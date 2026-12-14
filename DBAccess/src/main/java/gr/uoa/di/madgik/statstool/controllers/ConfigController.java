@@ -62,18 +62,27 @@ public class ConfigController {
     }
 
     @PostMapping("/datasources")
-    public ResponseEntity<Void> createDatasource(@RequestBody DataSourceProperty props) {
-        writable().saveDatasource(props);
-        registry.register(props);
-        return ResponseEntity.ok().build();
+    public ResponseEntity<String> createDatasource(@RequestBody DataSourceProperty props) {
+        return saveDatasource(props);
     }
 
     @PutMapping("/datasources/{id}")
-    public ResponseEntity<Void> updateDatasource(
+    public ResponseEntity<String> updateDatasource(
             @PathVariable String id, @RequestBody DataSourceProperty props) {
         props.setId(id);
-        writable().saveDatasource(props);
-        registry.register(props); // closes old pool, opens new
+        return saveDatasource(props);
+    }
+
+    /** Stores the datasource only once a pool can be built for it, so a bad entry never reaches startup. */
+    private ResponseEntity<String> saveDatasource(DataSourceProperty props) {
+        ConfigRepository repo = writable();
+        try {
+            registry.validate(props);
+        } catch (IllegalStateException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+        repo.saveDatasource(props);
+        registry.register(props); // closes the old pool, if any, and opens the new one
         return ResponseEntity.ok().build();
     }
 

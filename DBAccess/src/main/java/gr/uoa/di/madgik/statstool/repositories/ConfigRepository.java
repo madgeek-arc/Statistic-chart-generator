@@ -10,6 +10,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Conditional;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Repository;
@@ -44,9 +45,14 @@ public class ConfigRepository implements ConfigSource {
         "ALTER TABLE statstool_mapping_profile ALTER COLUMN mapping_content DROP NOT NULL",
     };
 
-    public ConfigRepository(@Qualifier("configDataSource") DataSource configDataSource) {
+    public ConfigRepository(@Qualifier("configDataSource") DataSource configDataSource, Environment env) {
         this.jdbc = new JdbcTemplate(configDataSource);
         log.info("Configuration source: database (config-db)");
+        List<String> ignored = ConfigMode.ignoredPathKeys(env);
+        if (!ignored.isEmpty()) {
+            log.warn("'{}' is 'db'; ignoring {}. Set {}: file to read the configuration from those files.",
+                ConfigMode.SOURCE, ignored, ConfigMode.SOURCE);
+        }
         try {
             for (String ddl : MAPPING_DDL) jdbc.execute(ddl);
         } catch (Exception e) {

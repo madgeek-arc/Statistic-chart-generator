@@ -69,6 +69,35 @@ class FileConfigSourceTest {
     }
 
     @Test
+    void profilePointingToADatabaseMappingFails() throws Exception {
+        FileConfigSource source = source("[{\"name\":\"gr_monitor\",\"mapping\":\"monitor\"}]", "");
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, source::loadProfiles);
+
+        assertTrue(e.getMessage().contains("'gr_monitor'"), e.getMessage());
+        assertTrue(e.getMessage().contains("'monitor'"), e.getMessage());
+    }
+
+    @Test
+    void profileWithoutAnyMappingFails() throws Exception {
+        FileConfigSource source = source("[{\"name\":\"empty\"}]", "");
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, source::loadProfiles);
+
+        assertTrue(e.getMessage().contains("'empty'"), e.getMessage());
+    }
+
+    @Test
+    void profileWithInlineMappingLoads() throws Exception {
+        FileConfigSource source = source("[{\"name\":\"inline\",\"mappingContent\":" + MAPPING + "}]", "");
+
+        MappingProfile p = source.loadProfiles().get(0);
+
+        assertNull(p.getMappingName());
+        assertEquals("result", p.getContent().getEntities().get(0).getName());
+    }
+
+    @Test
     void namedQueriesAreSortedAndPlaceholdersResolve() throws Exception {
         FileConfigSource source = source("[]", "z.q=select ${countries}\ncountries='GR','FR'\n");
 
