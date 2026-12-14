@@ -2,6 +2,7 @@ package gr.uoa.di.madgik.statstool.config;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.util.List;
 import java.util.Set;
@@ -41,7 +42,7 @@ class DatasourceFactoryTest {
         DataSourceProperties props = new DataSourceProperties(List.of(
             postgres("config-db"), postgres("cache-db"), hsqldb("cache"), postgres("stats.public")));
 
-        factory.routingDataSource(props, registry);
+        factory.routingDataSource(props, registry, new MockEnvironment());
 
         assertEquals(Set.of("stats.public"), registry.getIds());
     }
@@ -52,7 +53,7 @@ class DatasourceFactoryTest {
             postgres("config-db"), hsqldb("cache")));
 
         IllegalStateException e = assertThrows(IllegalStateException.class,
-            () -> factory.routingDataSource(props, registry));
+            () -> factory.routingDataSource(props, registry, new MockEnvironment()));
 
         assertTrue(e.getMessage().contains("'cache'"), e.getMessage());
         assertTrue(e.getMessage().contains("id: cache-db"), e.getMessage());
@@ -65,7 +66,7 @@ class DatasourceFactoryTest {
             postgres("config-db"), hsqldb("old-cache")));
 
         IllegalStateException e = assertThrows(IllegalStateException.class,
-            () -> factory.routingDataSource(props, registry));
+            () -> factory.routingDataSource(props, registry, new MockEnvironment()));
 
         assertTrue(e.getMessage().contains("'old-cache'"), e.getMessage());
     }

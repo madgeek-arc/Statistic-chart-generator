@@ -19,7 +19,7 @@ public class NamedQueryRepository {
     private final Logger log = LogManager.getLogger(this.getClass());
 
     @Autowired
-    ConfigRepository configRepository;
+    ConfigSource configSource;
 
     private volatile ConcurrentHashMap<String, String> queryCache = new ConcurrentHashMap<>();
 
@@ -28,9 +28,9 @@ public class NamedQueryRepository {
         reload();
     }
 
-    /** Hot-reload all named queries from the DB. */
+    /** Hot-reload all named queries from the config source. */
     public synchronized void reload() {
-        Map<String, String> loaded = configRepository.loadNamedQueries();
+        Map<String, String> loaded = configSource.loadNamedQueries();
         ConcurrentHashMap<String, String> fresh = new ConcurrentHashMap<>(loaded);
         this.queryCache = fresh;
         log.info("NamedQueryRepository reloaded: {} queries", fresh.size());

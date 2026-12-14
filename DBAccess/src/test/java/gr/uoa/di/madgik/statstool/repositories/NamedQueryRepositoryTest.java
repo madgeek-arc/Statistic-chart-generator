@@ -25,7 +25,7 @@ public class NamedQueryRepositoryTest {
         when(configRepository.loadNamedQueries()).thenReturn(queries);
 
         repo = new NamedQueryRepository();
-        repo.configRepository = configRepository;
+        repo.configSource = configRepository;
         repo.init();
     }
 

@@ -4,10 +4,28 @@ A profile is the logical schema between API callers and the physical DB. It defi
 
 ---
 
-## Storage (config DB)
+## Storage
+
+Profiles, mappings and named queries come from one of two sources, chosen at startup by two settings:
+
+| `statstool.mappings.file.path` and `statstool.namedqueries.path` | Source |
+|---|---|
+| both set | **files**: the profile registry (`mappings.json` + one file per mapping, see [File Structure](#file-structure)) and a `.properties` file of named queries |
+| neither set | **config DB** (`config-db` datasource), described below |
+| only one set | startup fails, naming the missing setting |
+
+The startup log states the active source (`Configuration source: files (...)` or `Configuration source: database (config-db)`).
+
+**Files.** Paths are Spring resource locations (`file:...`, `classpath:...`). `config-db` is not used and need not be configured;
+datasources come only from `spring.datasources`. The `/config` read endpoints return what the files define: each distinct
+mapping file is a shared mapping named after the file without extension (`file:/config/elastic.json` → `elastic`), and
+profiles report it as `mapping`. Writes to `/config` answer **409 Conflict**. `POST /config/profiles/reload` and
+`POST /config/queries/reload` re-read the files; on a read error the previous configuration stays active.
+
+### Config DB
 
 Profiles and mappings live in the config DB and are managed through `/config` (`ConfigController`); every change reloads the Mapper.
-The file layout below (`mappings.json` + one file per mapping) is the older form; the `file` field is the same idea as `mapping`.
+In the file layout below, the `file` field is the same idea as `mapping`.
 
 - `statstool_mapping` (`name`, `description`, `content`): a mapping stored **once**. Profiles point to it by name, so one
   `PUT /config/mappings/{name}` changes every profile that uses it (e.g. one mapping for all monitors on the same schema).

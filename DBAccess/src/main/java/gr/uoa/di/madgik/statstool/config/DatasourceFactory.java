@@ -5,8 +5,10 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
@@ -42,8 +44,10 @@ public class DatasourceFactory {
     /**
      * Dedicated datasource for config tables. Never goes through the routing datasource
      * to avoid a circular dependency at startup. Must be in spring.datasources with id="config-db".
+     * Not created when the configuration is read from files.
      */
     @Bean("configDataSource")
+    @Conditional(ConfigMode.Database.class)
     public DataSource configDataSource(DataSourceProperties props) {
         DataSourceProperty p = props.getDataSources().stream()
             .filter(ds -> CONFIG_DB_ID.equals(ds.getId()))
@@ -97,7 +101,14 @@ public class DatasourceFactory {
      */
     @Bean("routingDataSource")
     @Primary
-    public DataSource routingDataSource(DataSourceProperties props, DynamicDataSourceRegistry registry) {
+    public DataSource routingDataSource(DataSourceProperties props, DynamicDataSourceRegistry registry,
+                                        Environment env) {
+        if (ConfigMode.isFileMode(env)
+                && props.getDataSources().stream().anyMatch(p -> CONFIG_DB_ID.equals(p.getId()))) {
+            log.warn("Ignoring datasource '{}' in spring.datasources: the configuration is read from files ({}, {}).",
+                CONFIG_DB_ID, ConfigMode.MAPPINGS_PATH, ConfigMode.NAMED_QUERIES_PATH);
+        }
+
         List<DataSourceProperty> legacy = props.getDataSources().stream()
             .filter(DatasourceFactory::isLegacyCacheEntry)
             .toList();

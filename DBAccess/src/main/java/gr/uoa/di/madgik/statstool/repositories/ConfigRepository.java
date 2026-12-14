@@ -2,12 +2,14 @@ package gr.uoa.di.madgik.statstool.repositories;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import gr.uoa.di.madgik.statstool.config.ConfigMode;
 import gr.uoa.di.madgik.statstool.config.DataSourceProperty;
 import gr.uoa.di.madgik.statstool.mapping.domain.Mapping;
 import gr.uoa.di.madgik.statstool.mapping.domain.MappingProfile;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Repository;
@@ -24,7 +26,8 @@ import java.util.Map;
  * — this avoids a circular dependency at startup.
  */
 @Repository
-public class ConfigRepository {
+@Conditional(ConfigMode.Database.class)
+public class ConfigRepository implements ConfigSource {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -43,6 +46,7 @@ public class ConfigRepository {
 
     public ConfigRepository(@Qualifier("configDataSource") DataSource configDataSource) {
         this.jdbc = new JdbcTemplate(configDataSource);
+        log.info("Configuration source: database (config-db)");
         try {
             for (String ddl : MAPPING_DDL) jdbc.execute(ddl);
         } catch (Exception e) {
@@ -54,6 +58,7 @@ public class ConfigRepository {
     // Datasources
     // -------------------------------------------------------------------------
 
+    @Override
     public List<DataSourceProperty> loadDatasources() {
         return jdbc.query(
             "SELECT id, url, driver_class, username, password, max_pool_size, conn_timeout_ms, connection_init_sql " +
@@ -96,6 +101,7 @@ public class ConfigRepository {
     // Mapping profiles
     // -------------------------------------------------------------------------
 
+    @Override
     public List<MappingProfile> loadProfiles() {
         return jdbc.query(
             "SELECT p.name, p.description, p.usage_hint, p.shareholders, p.complexity, p.is_primary, p.is_hidden, " +
@@ -156,9 +162,7 @@ public class ConfigRepository {
     // Shared mappings
     // -------------------------------------------------------------------------
 
-    /** A stored mapping and the profiles that point to it. content is null in listings. */
-    public record StoredMapping(String name, String description, Mapping content, List<String> profiles) {}
-
+    @Override
     public List<StoredMapping> loadMappings() {
         return jdbc.query(
             "SELECT m.name, m.description, " +
@@ -168,7 +172,7 @@ public class ConfigRepository {
                 profiles(rs)));
     }
 
-    /** Returns the mapping, or null if there is none with this name. */
+    @Override
     public StoredMapping loadMapping(String name) {
         List<StoredMapping> found = jdbc.query(
             "SELECT m.name, m.description, m.content, " +
@@ -222,7 +226,7 @@ public class ConfigRepository {
     // Named queries
     // -------------------------------------------------------------------------
 
-    /** Returns all named queries as name → query text map (preserves insertion order). */
+    @Override
     public Map<String, String> loadNamedQueries() {
         Map<String, String> result = new LinkedHashMap<>();
         jdbc.query(
