@@ -38,7 +38,7 @@ public class DatasourceFactory {
         "      driver-class-name: org.postgresql.Driver",
         "      username: statstool",
         "      password: <password>",
-        "The cache schema and tables are created by the cache section of db/init.sql.");
+        "The cache schema must exist (CREATE SCHEMA cache); the cache tables are created at startup.");
     private final Logger log = LogManager.getLogger(this.getClass());
 
     /**
