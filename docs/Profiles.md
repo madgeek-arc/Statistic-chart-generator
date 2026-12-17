@@ -4,10 +4,98 @@ A profile is the logical schema between API callers and the physical DB. It defi
 
 ---
 
-## Storage (config DB)
+## Storage
+
+Profiles, mappings and named queries come from one of two sources, chosen at startup by `statstool.config.source`
+(env var `STATSTOOL_CONFIG_SOURCE`):
+
+| `statstool.config.source` | Source |
+|---|---|
+| `db` (default) | **config DB** (`config-db` datasource), described below. `statstool.mappings.file.path` / `statstool.namedqueries.path` are ignored, with a startup warning if set |
+| `file` | **files**: the profile registry `statstool.mappings.file.path` (`mappings.json` + one file per mapping, see [File Structure](#file-structure)) and the named queries `.properties` file `statstool.namedqueries.path`. Both paths are required |
+| anything else | startup fails |
+
+The startup log states the active source (`Configuration source: files (...)` or `Configuration source: database (config-db)`).
+
+**Files.** Paths are Spring resource locations (`file:...`, `classpath:...`); give each profile's `file` as a full
+`file:` path, since it is not resolved relative to `mappings.json`. A profile carries its mapping in `file` or inline
+in `mappingContent`; a profile with neither, or one that names a config-DB mapping (`"mapping"`), stops startup. `config-db` is not used and need not be configured;
+datasources come only from `spring.datasources`. The `/config` read endpoints return what the files define: each distinct
+mapping file is a shared mapping named after the file without extension (`file:/config/elastic.json` → `elastic`), and
+profiles report it as `mapping`. Writes to `/config` answer **409 Conflict**. `POST /config/profiles/reload` and
+`POST /config/queries/reload` re-read the files; on a read error the previous configuration stays active.
+
+#### Example: configuration from files, on a datasource without CTEs
+
+```
+/path/to/config/
+  application.yml
+  mappings.json             ← profile registry
+  elastic.json              ← mapping, see "Profile Mapping File" below
+  namedqueries.properties   ← one name=SELECT ... per line; may be empty, but must exist
+```
+
+`application.yml`:
+
+```yaml
+spring:
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+  datasources:
+    - id: elastic.public              # <profile name>.public
+      url: jdbc:elastic://http://localhost:9200
+      driver-class-name: gr.uoa.di.madgik.elastic.Driver
+      username: <user>
+      password: <password>
+      supports-cte: false             # Elasticsearch SQL has no WITH; default: true
+      max-pool-size: 4
+    - id: cache-db                    # required in both modes
+      url: jdbc:postgresql://localhost:5432/statstool?currentSchema=cache
+      driver-class-name: org.postgresql.Driver
+      username: <user>
+      password: <password>
+
+statstool:
+  result_limit: 70                    # required; fields with more distinct values return only their count
+  config:
+    source: file
+  mappings:
+    file:
+      path: file:/path/to/config/mappings.json
+  namedqueries:
+    path: file:/path/to/config/namedqueries.properties
+```
+
+`mappings.json`:
+
+```json
+[
+  {
+    "name":        "elastic",
+    "description": "Elasticsearch data",
+    "primary":     true,
+    "hidden":      false,
+    "file":        "file:/path/to/config/elastic.json"
+  }
+]
+```
+
+Run it (the directory must end with `/`):
+
+```bash
+java -jar Application/target/Statistic-chart-generator-Application-0.0.2-SNAPSHOT.war \
+  --spring.config.additional-location=file:/path/to/config/
+```
+
+Spring Boot also reads `application.yml` from the working directory and its `config/` folder. Start the app elsewhere if
+those files are for another setup.
+
+`supports-cte` is described in the [README](../README.md#datasources-without-cte-support).
+
+### Config DB
 
 Profiles and mappings live in the config DB and are managed through `/config` (`ConfigController`); every change reloads the Mapper.
-The file layout below (`mappings.json` + one file per mapping) is the older form; the `file` field is the same idea as `mapping`.
+In the file layout below, the `file` field is the same idea as `mapping`.
 
 - `statstool_mapping` (`name`, `description`, `content`): a mapping stored **once**. Profiles point to it by name, so one
   `PUT /config/mappings/{name}` changes every profile that uses it (e.g. one mapping for all monitors on the same schema).

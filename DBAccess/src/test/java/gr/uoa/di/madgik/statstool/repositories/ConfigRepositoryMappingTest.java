@@ -45,7 +45,7 @@ class ConfigRepositoryMappingTest {
                 "usage_hint TEXT, shareholders TEXT, complexity INT DEFAULT 0, is_primary BOOLEAN DEFAULT FALSE, " +
                 "is_hidden BOOLEAN DEFAULT FALSE, mapping_content TEXT NOT NULL, updated_at TIMESTAMP DEFAULT NOW())");
         jdbc.update("INSERT INTO statstool_mapping_profile (name, mapping_content) VALUES ('old', ?)", mappingJson("old_t"));
-        repo = new ConfigRepository(ds); // adds statstool_mapping and mapping_name
+        repo = new ConfigRepository(ds, new org.springframework.mock.env.MockEnvironment()); // adds statstool_mapping and mapping_name
     }
 
     @AfterEach
@@ -79,7 +79,7 @@ class ConfigRepositoryMappingTest {
 
     @Test
     void ddlIsIdempotent_andOldProfileStillLoads() {
-        new ConfigRepository(ds);
+        new ConfigRepository(ds, new org.springframework.mock.env.MockEnvironment());
         MappingProfile old = profiles().get("old");
         assertNull(old.getMappingName());
         assertEquals("old_t", from(old));

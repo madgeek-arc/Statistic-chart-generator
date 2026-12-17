@@ -6,7 +6,9 @@ import gr.uoa.di.madgik.statstool.mapping.Mapper;
 import gr.uoa.di.madgik.statstool.mapping.domain.Mapping;
 import gr.uoa.di.madgik.statstool.mapping.domain.MappingProfile;
 import gr.uoa.di.madgik.statstool.repositories.ConfigRepository;
+import gr.uoa.di.madgik.statstool.repositories.ConfigSource;
 import gr.uoa.di.madgik.statstool.repositories.NamedQueryRepository;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,14 +19,17 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * REST API for managing dynamic configuration stored in the config-db.
- * All mutating endpoints take effect immediately without a restart:
+ * REST API for the dynamic configuration. When it is stored in the config-db, all mutating endpoints take effect
+ * immediately without a restart:
  *   - Datasource changes:    new HikariCP pool is opened / old one closed
  *   - Profile / mapping / query changes: in-memory caches are reloaded
  *
  * Mappings: a mapping (statstool_mapping) is stored once and profiles point to it by name ("mapping"), so one
  * PUT /config/mappings/{name} changes every profile that uses it. A profile can instead keep its own copy
  * ("mappingContent"), as all profiles did before shared mappings.
+ *
+ * When the configuration is read from files, the read and reload endpoints work and the mutating ones
+ * answer 409 Conflict.
  *
  * Security: protected by OIDC JWT (see SecurityConfig).
  *   GET  /config/**  → authenticated
@@ -34,7 +39,8 @@ import java.util.Set;
 @RequestMapping("/config")
 public class ConfigController {
 
-    @Autowired private ConfigRepository configRepository;
+    @Autowired private ConfigSource configSource;
+    @Autowired private ObjectProvider<ConfigRepository> configRepository;
     @Autowired private DynamicDataSourceRegistry registry;
     @Autowired private Mapper mapper;
     @Autowired private NamedQueryRepository namedQueryRepository;
@@ -45,7 +51,7 @@ public class ConfigController {
 
     @GetMapping("/datasources")
     public List<DatasourceView> listDatasources() {
-        return configRepository.loadDatasources().stream()
+        return configSource.loadDatasources().stream()
             .map(DatasourceView::from)
             .toList();
     }
@@ -56,24 +62,33 @@ public class ConfigController {
     }
 
     @PostMapping("/datasources")
-    public ResponseEntity<Void> createDatasource(@RequestBody DataSourceProperty props) {
-        configRepository.saveDatasource(props);
-        registry.register(props);
-        return ResponseEntity.ok().build();
+    public ResponseEntity<String> createDatasource(@RequestBody DataSourceProperty props) {
+        return saveDatasource(props);
     }
 
     @PutMapping("/datasources/{id}")
-    public ResponseEntity<Void> updateDatasource(
+    public ResponseEntity<String> updateDatasource(
             @PathVariable String id, @RequestBody DataSourceProperty props) {
         props.setId(id);
-        configRepository.saveDatasource(props);
-        registry.register(props); // closes old pool, opens new
+        return saveDatasource(props);
+    }
+
+    /** Stores the datasource only once a pool can be built for it, so a bad entry never reaches startup. */
+    private ResponseEntity<String> saveDatasource(DataSourceProperty props) {
+        ConfigRepository repo = writable();
+        try {
+            registry.validate(props);
+        } catch (IllegalStateException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+        repo.saveDatasource(props);
+        registry.register(props); // closes the old pool, if any, and opens the new one
         return ResponseEntity.ok().build();
     }
 
     @DeleteMapping("/datasources/{id}")
     public ResponseEntity<Void> deleteDatasource(@PathVariable String id) {
-        configRepository.deleteDatasource(id);
+        writable().deleteDatasource(id);
         registry.deregister(id);
         return ResponseEntity.ok().build();
     }
@@ -84,14 +99,14 @@ public class ConfigController {
 
     @GetMapping("/profiles")
     public List<ProfileMetaView> listProfiles() {
-        return configRepository.loadProfiles().stream()
+        return configSource.loadProfiles().stream()
             .map(ProfileMetaView::from)
             .toList();
     }
 
     @GetMapping("/profiles/{name}")
     public ResponseEntity<MappingProfile> getProfile(@PathVariable String name) {
-        return configRepository.loadProfiles().stream()
+        return configSource.loadProfiles().stream()
             .filter(p -> p.getName().equals(name))
             .findFirst()
             .map(ResponseEntity::ok)
@@ -111,19 +126,20 @@ public class ConfigController {
     }
 
     private ResponseEntity<String> saveProfile(ProfileRequest req) {
+        ConfigRepository repo = writable();
         String error = req.validate();
-        if (error == null && req.mapping != null && !configRepository.mappingExists(req.mapping)) {
+        if (error == null && req.mapping != null && !repo.mappingExists(req.mapping)) {
             error = "no mapping named '" + req.mapping + "' (create it with POST /config/mappings)";
         }
         if (error != null) return ResponseEntity.badRequest().body(error);
-        configRepository.saveProfile(req.toMappingProfile());
+        repo.saveProfile(req.toMappingProfile());
         mapper.reload();
         return ResponseEntity.ok().build();
     }
 
     @DeleteMapping("/profiles/{name}")
     public ResponseEntity<Void> deleteProfile(@PathVariable String name) {
-        configRepository.deleteProfile(name);
+        writable().deleteProfile(name);
         mapper.reload();
         return ResponseEntity.ok().build();
     }
@@ -140,13 +156,13 @@ public class ConfigController {
 
     /** Mappings with the profiles that point to each (no content). */
     @GetMapping("/mappings")
-    public List<ConfigRepository.StoredMapping> listMappings() {
-        return configRepository.loadMappings();
+    public List<ConfigSource.StoredMapping> listMappings() {
+        return configSource.loadMappings();
     }
 
     @GetMapping("/mappings/{name}")
-    public ResponseEntity<ConfigRepository.StoredMapping> getMapping(@PathVariable String name) {
-        ConfigRepository.StoredMapping m = configRepository.loadMapping(name);
+    public ResponseEntity<ConfigSource.StoredMapping> getMapping(@PathVariable String name) {
+        ConfigSource.StoredMapping m = configSource.loadMapping(name);
         return m != null ? ResponseEntity.ok(m) : ResponseEntity.notFound().build();
     }
 
@@ -162,16 +178,17 @@ public class ConfigController {
     }
 
     private ResponseEntity<String> saveMapping(String name, MappingRequest req) {
+        ConfigRepository repo = writable();
         if (name == null || name.isBlank()) return ResponseEntity.badRequest().body("name is required");
         if (req.content() == null) return ResponseEntity.badRequest().body("content is required");
-        configRepository.saveMapping(name, req.description(), req.content());
+        repo.saveMapping(name, req.description(), req.content());
         mapper.reload();
         return ResponseEntity.ok().build();
     }
 
     @DeleteMapping("/mappings/{name}")
     public ResponseEntity<String> deleteMapping(@PathVariable String name) {
-        if (!configRepository.deleteMapping(name)) {
+        if (!writable().deleteMapping(name)) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body("profiles still point to mapping '" + name + "'");
         }
         return ResponseEntity.ok().build();
@@ -183,19 +200,19 @@ public class ConfigController {
 
     @GetMapping("/queries")
     public Map<String, String> listQueries() {
-        return configRepository.loadNamedQueries();
+        return configSource.loadNamedQueries();
     }
 
     @GetMapping("/queries/{name}")
     public ResponseEntity<String> getQuery(@PathVariable String name) {
-        Map<String, String> all = configRepository.loadNamedQueries();
+        Map<String, String> all = configSource.loadNamedQueries();
         String q = all.get(name);
         return q != null ? ResponseEntity.ok(q) : ResponseEntity.notFound().build();
     }
 
     @PostMapping("/queries")
     public ResponseEntity<Void> createQuery(@RequestBody NamedQueryRequest req) {
-        configRepository.saveNamedQuery(req.name(), req.query(), req.description());
+        writable().saveNamedQuery(req.name(), req.query(), req.description());
         namedQueryRepository.reload();
         return ResponseEntity.ok().build();
     }
@@ -203,14 +220,14 @@ public class ConfigController {
     @PutMapping("/queries/{name}")
     public ResponseEntity<Void> updateQuery(
             @PathVariable String name, @RequestBody NamedQueryRequest req) {
-        configRepository.saveNamedQuery(name, req.query(), req.description());
+        writable().saveNamedQuery(name, req.query(), req.description());
         namedQueryRepository.reload();
         return ResponseEntity.ok().build();
     }
 
     @DeleteMapping("/queries/{name}")
     public ResponseEntity<Void> deleteQuery(@PathVariable String name) {
-        configRepository.deleteNamedQuery(name);
+        writable().deleteNamedQuery(name);
         namedQueryRepository.reload();
         return ResponseEntity.ok().build();
     }
@@ -219,6 +236,23 @@ public class ConfigController {
     public ResponseEntity<Void> reloadQueries() {
         namedQueryRepository.reload();
         return ResponseEntity.ok().build();
+    }
+
+    /** The database-backed store, for mutations; throws when the configuration is read from files. */
+    private ConfigRepository writable() {
+        ConfigRepository repo = configRepository.getIfAvailable();
+        if (repo == null) {
+            throw new ReadOnlyConfigException();
+        }
+        return repo;
+    }
+
+    static class ReadOnlyConfigException extends RuntimeException {}
+
+    @ExceptionHandler(ReadOnlyConfigException.class)
+    public ResponseEntity<String> readOnlyConfig() {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+            "The configuration is read from files; edit the files and redeploy, or call the reload endpoint.");
     }
 
     // =========================================================================

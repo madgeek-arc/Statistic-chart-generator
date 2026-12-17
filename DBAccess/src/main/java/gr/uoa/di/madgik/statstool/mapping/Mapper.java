@@ -2,7 +2,7 @@ package gr.uoa.di.madgik.statstool.mapping;
 
 import gr.uoa.di.madgik.statstool.mapping.domain.*;
 import gr.uoa.di.madgik.statstool.mapping.entities.*;
-import gr.uoa.di.madgik.statstool.repositories.ConfigRepository;
+import gr.uoa.di.madgik.statstool.repositories.ConfigSource;
 import gr.uoa.di.madgik.statstool.domain.Filter;
 import gr.uoa.di.madgik.statstool.domain.Query;
 
@@ -24,18 +24,18 @@ public class Mapper {
     private final Logger log = LogManager.getLogger(this.getClass());
 
     @Autowired
-    private ConfigRepository configRepository;
+    private ConfigSource configSource;
 
     @PostConstruct
     public void init() {
         reload();
     }
 
-    /** Hot-reload all profiles from the DB. Thread-safe; callers see the new state immediately. */
+    /** Hot-reload all profiles from the config source. Thread-safe; callers see the new state immediately. */
     public synchronized void reload() {
-        List<MappingProfile> mappingProfiles = configRepository.loadProfiles();
+        List<MappingProfile> mappingProfiles = configSource.loadProfiles();
         if (mappingProfiles.isEmpty()) {
-            log.warn("No mapping profiles found in DB — schema endpoints will return empty results");
+            log.warn("No mapping profiles found — schema endpoints will return empty results");
         }
 
         List<Profile> newProfiles = new ArrayList<>();

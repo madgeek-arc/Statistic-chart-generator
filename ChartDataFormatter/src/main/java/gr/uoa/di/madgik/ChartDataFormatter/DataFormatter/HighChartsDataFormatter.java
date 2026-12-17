@@ -266,6 +266,10 @@ public class HighChartsDataFormatter extends DataFormatter {
     }
 
     private HighChartsJsonResponse HCDoubleGroupByNoDrilldown(SupportedChartTypes chartType, LinkedHashMap<String, Integer> xAxis_categories, LinkedHashMap<String, HashMap<String, String>> groupByMap, ArrayList<AbsData> dataSeries, ArrayList<String> dataSeriesTypes) {
+        // Values are looked up by category below, so the categories can be reordered. The drilldown variant
+        // (bar/column with drilldown, pie) matches drilldown series to slices by position and is not reordered.
+        xAxis_categories = orderCategories(xAxis_categories, groupByMap.size());
+
         for (HashMap<String, String> XValueToYValueMapping : groupByMap.values()) {
 
             ArrayList<Number> yValuesArray = new ArrayList<>();

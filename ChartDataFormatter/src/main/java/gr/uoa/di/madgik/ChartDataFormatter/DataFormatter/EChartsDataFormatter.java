@@ -291,6 +291,7 @@ public class EChartsDataFormatter extends DataFormatter{
             case column:
             case line:
             case treemap:
+                xAxis_categories = orderCategories(xAxis_categories, groupByMap.size());
 
                 for (HashMap<String, String> XValueToYValueMapping : groupByMap.values()) {
 

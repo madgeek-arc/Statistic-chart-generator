@@ -16,7 +16,7 @@ Application (WAR — Spring Boot entry point)
 
 **ChartDataFormatter** — REST controllers (`/chart`, `/table`, `/raw`, `/nl/*`), output formatters for HighCharts / GoogleCharts / ECharts, and `Mapper` (translates chart requests to `Query` objects using the profile mapping).
 
-**DBAccess** — SQL generation (`SqlQueryBuilder` + `SqlQueryTree`), multi-datasource routing, HSQLDB result cache, schema/cache REST endpoints.
+**DBAccess** — SQL generation (`SqlQueryBuilder` + `SqlQueryTree`), multi-datasource routing, PostgreSQL result cache, schema/cache REST endpoints.
 
 ---
 
@@ -60,7 +60,7 @@ Produces the final SQL string. Key behaviours:
 
 ### Multi-Query Merging
 
-Multiple queries in one request are merged into a single SQL using CTEs + FULL OUTER JOIN to reduce DB round-trips. The merge mode is controlled by `orderBy`:
+Multiple queries in one request are merged into a single SQL using CTEs to reduce DB round-trips. The merge mode is controlled by `orderBy`:
 
 ```
 WITH q1 AS (SELECT y1, x1 FROM … WHERE …),
@@ -68,8 +68,8 @@ WITH q1 AS (SELECT y1, x1 FROM … WHERE …),
      keys AS (SELECT x1 FROM q1 UNION SELECT x1 FROM q2)
 SELECT keys.x1, q1.y1, q2.y2
 FROM keys
-LEFT JOIN q1 ON keys.x1 = q1.x1
-LEFT JOIN q2 ON keys.x1 = q2.x1
+LEFT JOIN q1 ON q1.x1 IS NOT DISTINCT FROM keys.x1
+LEFT JOIN q2 ON q2.x1 IS NOT DISTINCT FROM keys.x1
 ORDER BY …
 ```
 
@@ -97,7 +97,7 @@ Lower value = higher priority. User requests always preempt queued background ta
 
 ## Cache
 
-HSQLDB file-based persistent cache at `/tmp/cache`. Stores query results keyed by MD5 of `(sql, params, datasource profile)`.
+Kept in the PostgreSQL datasource `cache-db`. Stores query results keyed by MD5 of `(sql, params, datasource profile)`.
 
 Three-phase refresh cycle:
 
@@ -117,7 +117,7 @@ See `DBAccess/docs/CacheLifecycle.md` for the full schema and admin endpoint ref
 
 Multiple datasources configured in `application.yml` under `spring.datasources`. A thread-local `DatasourceContext` carries the active datasource ID per request. The custom `RoutingDataSource` resolves connections based on this context.
 
-Example IDs: `monitor.public` (PostgreSQL), `openaire_stats` (Impala), `cache` (HSQLDB).
+Example IDs: `monitor.public` (PostgreSQL), `openaire_stats` (Impala), `cache-db` (PostgreSQL, cached results).
 
 The shadow datasource for `updateCache` is resolved by appending `.shadow` to the profile name (e.g. `openaire_stats.shadow`).
 
@@ -142,7 +142,7 @@ NL queries go through a multi-turn Claude agent conversation (`POST /nl/chat`). 
 
 On completion the agent produces a canonical NL string + HMAC signature. The signature covers `(profile, canonicalNl, canonicalFilters)` and is verified at `/chart` time before SQL execution — preventing unsigned queries from reaching the DB.
 
-The signed query is cached in HSQLDB so `/nl/info` can resolve it to SQL without an LLM call.
+The signed query is cached in `cache-db` so `/nl/info` can resolve it to SQL without an LLM call.
 
 See `docs/NaturalLanguageQueryDesign.md` for the full NL architecture.
 

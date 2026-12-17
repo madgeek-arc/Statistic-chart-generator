@@ -52,7 +52,7 @@ class SqlRegressionDumpTest {
         ConfigRepository repo = mock(ConfigRepository.class);
         when(repo.loadProfiles()).thenReturn(new ArrayList<>(byName.values()));
         Mapper mapper = new Mapper();
-        Field f = Mapper.class.getDeclaredField("configRepository");
+        Field f = Mapper.class.getDeclaredField("configSource");
         f.setAccessible(true);
         f.set(mapper, repo);
         mapper.reload();

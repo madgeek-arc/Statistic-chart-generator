@@ -36,7 +36,7 @@ Application (WAR, Spring Boot entry point)
 
 **ChartDataFormatter** — REST controllers (`ChartDataFormatterRestController`, `RawDataFormatterRestController`, `TableDataFormatterRestController`) and output formatters for HighCharts, GoogleCharts, and eCharts. Also holds the `Mapper` class that translates chart requests into SQL via the `Mapping` model.
 
-**DBAccess** — Core SQL generation (`SqlQueryBuilder` uses Groovy scripting; `SqlQueryTree` builds CTEs / derived subqueries / joins), multi-datasource support (PostgreSQL, Impala, HSQLDB cache), result caching (HSQLDB file-based persistent), and schema/cache REST endpoints.
+**DBAccess** — Core SQL generation (`SqlQueryBuilder` uses Groovy scripting; `SqlQueryTree` builds CTEs / derived subqueries / joins), multi-datasource support (PostgreSQL, Impala, Elasticsearch), result caching (PostgreSQL `cache-db`), and schema/cache REST endpoints.
 
 ## Key Design Patterns
 
@@ -47,7 +47,7 @@ Known Impala constraints enforced in `SqlQueryTree`:
 - `=` / `!=` filters with multiple values generate `IN` / `NOT IN`
 - ORDER BY uses the aggregate expression by name, not a positional `1`
 
-**Multi-query merging** combines multiple queries into a single SQL statement via CTEs + FULL OUTER JOIN to reduce round trips. See `ChartDataFormatter/docs/MultiQueryFormatting.md`.
+**Multi-query merging** combines multiple queries into a single SQL statement via CTEs joined on their categories to reduce round trips; `supports-cte: false` on a datasource turns it off. See `DBAccess/docs/MergedQueries.md` and `ChartDataFormatter/docs/MultiQueryFormatting.md`.
 
 **Cache lifecycle** — Three-phase cycle: `updateCache` populates shadow results from a shadow datasource, `promoteCache` moves shadows to live results and auto-starts `trickleUpdate`, which background-refreshes stale entries from the main DB at lowest priority. Stale entries (`fresh=false`) are treated as cache misses — callers re-execute against the main DB and refresh the entry. See `DBAccess/docs/CacheLifecycle.md`.
 
@@ -58,7 +58,7 @@ Known Impala constraints enforced in `SqlQueryTree`:
 ## Database & Datasource Config
 
 Configured in `DBAccess/src/main/resources/application.yml` (template) and overridden by the external `config/application.yml` at runtime:
-- Multi-datasource: PostgreSQL, Impala, HSQLDB cache
+- Multi-datasource: PostgreSQL, Impala, Elasticsearch; `cache-db` (PostgreSQL) for cached results
 - HikariCP pool: max 55 connections
 - Default result limit: 70 rows
 
@@ -68,7 +68,7 @@ Configured in `DBAccess/src/main/resources/application.yml` (template) and overr
 - `GET /prometheus` — Prometheus metrics
 - Chart/data endpoints on `ChartDataFormatterRestController`
 - Schema endpoints on `SchemaController`
-- Profiles / mappings / datasources / named queries on `ConfigController` (`/config/...`). A mapping is stored once (`statstool_mapping`, `/config/mappings`) and profiles point to it by name (`mapping`), or keep their own copy (`mappingContent`). `GET /config/profiles/{name}` returns the same body `PUT /config/profiles/{name}` takes (a PUT replaces all metadata too). See `docs/Profiles.md` "Storage"
+- Profiles / mappings / datasources / named queries on `ConfigController` (`/config/...`). A mapping is stored once (`statstool_mapping`, `/config/mappings`) and profiles point to it by name (`mapping`), or keep their own copy (`mappingContent`). `GET /config/profiles/{name}` returns the same body `PUT /config/profiles/{name}` takes (a PUT replaces all metadata too). Setting `statstool.config.source: file` (default `db`) with both `statstool.mappings.file.path` and `statstool.namedqueries.path` reads this configuration from files instead (no `config-db` needed; `/config` writes answer 409). See `docs/Profiles.md` "Storage"
 - Cache management on `CacheController`: `updateCache`, `stopUpdate`, `promoteCache`, `trickleUpdate`, `dropCache`, `invalidate`, `stats`
 
 Sample JSON request payloads are in `Application/src/main/resources/public/jsonFiles/`.

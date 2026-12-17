@@ -1,5 +1,7 @@
 package gr.uoa.di.madgik.statstool.services;
 
+import gr.uoa.di.madgik.statstool.config.DataSourceProperties;
+import gr.uoa.di.madgik.statstool.config.DataSourceProperty;
 import gr.uoa.di.madgik.statstool.domain.Filter;
 import gr.uoa.di.madgik.statstool.domain.FilterGroup;
 import gr.uoa.di.madgik.statstool.domain.Query;
@@ -40,12 +42,18 @@ public class StatsServiceImplTest {
     @Mock
     private Mapper mapper;
 
+    @Mock
+    private DataSourceProperties dataSourceProperties;
+
     @InjectMocks
     private StatsServiceImpl statsService;
 
     @BeforeEach
     void setup() {
         MockitoAnnotations.openMocks(this);
+        // No configured datasources by default — supportsCte(...) falls back to its default (true),
+        // preserving existing merge behavior for tests that don't care about this setting.
+        when(dataSourceProperties.getDataSources()).thenReturn(new ArrayList<>());
     }
 
     private Query newQuery(String profile, boolean useCache) {
@@ -116,6 +124,38 @@ public class StatsServiceImplTest {
 
         // Cache save should be invoked once (since exists=false)
         verify(statsCache, times(1)).save(any(), eq(merged), anyInt(), anyInt());
+    }
+
+    @Test
+    void multipleQueriesCteUnsupportedDatasource_fallsBackToIndividualExecution() throws Exception {
+        Query q1 = newQuery("p", true);
+        Query q2 = newQuery("p", true);
+
+        DataSourceProperty ds = new DataSourceProperty();
+        ds.setId("p.public");
+        ds.setSupportsCte(false);
+        when(dataSourceProperties.getDataSources()).thenReturn(Arrays.asList(ds));
+
+        when(mapper.map(eq(q1), anyList(), isNull())).thenReturn("SELECT 1, 'A'");
+        when(mapper.map(eq(q2), anyList(), isNull())).thenReturn("SELECT 2, 'B'");
+
+        Result r1 = new Result();
+        Result r2 = new Result();
+        when(statsCache.isEnabled()).thenReturn(true);
+        when(statsCache.get(anyString())).thenReturn(null);
+        when(statsRepository.executeQuery(anyString(), anyList(), anyString()))
+                .thenReturn(new TimedResult(r1, 10, 5))
+                .thenReturn(new TimedResult(r2, 10, 5));
+
+        List<Result> list = statsService.query(Arrays.asList(q1, q2), null);
+
+        assertEquals(2, list.size());
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(statsRepository, times(2)).executeQuery(sqlCaptor.capture(), anyList(), anyString());
+        for (String sql : sqlCaptor.getAllValues()) {
+            assertFalse(sql.toUpperCase().contains("WITH"), "Expected no CTE merge, got: " + sql);
+        }
     }
 
     @Test
@@ -688,5 +728,84 @@ public class StatsServiceImplTest {
         b.setLimit(10);
         String sql = runMerged(Arrays.asList(a, b), "xaxis", emptyResult(), null);
         assertFalse(sql.contains("MAX(CASE"), sql);
+    }
+
+    // ---- limits on a datasource without CTEs -------------------------------------------------
+
+    /** Runs two series on a datasource without CTEs; the mapper writes the query's limit, if any, into the SQL. */
+    private List<Result> runWithoutCte(String orderBy, int limit1, int limit2, Result r1, Result r2) throws Exception {
+        DataSourceProperty ds = new DataSourceProperty();
+        ds.setId("p.public");
+        ds.setSupportsCte(false);
+        when(dataSourceProperties.getDataSources()).thenReturn(List.of(ds));
+        when(mapper.map(any(), anyList(), any())).thenAnswer(inv -> {
+            Query q = inv.getArgument(0);
+            return "SELECT " + q.getEntity() + (q.getLimit() > 0 ? " LIMIT " + q.getLimit() : "");
+        });
+        when(statsRepository.executeQuery(startsWith("SELECT s1"), anyList(), eq("p.public")))
+                .thenReturn(new TimedResult(r1, 1, 1));
+        when(statsRepository.executeQuery(startsWith("SELECT s2"), anyList(), eq("p.public")))
+                .thenReturn(new TimedResult(r2, 1, 1));
+        Query q1 = newQuery("p", false), q2 = newQuery("p", false);
+        q1.setEntity("s1");
+        q1.setLimit(limit1);
+        q2.setEntity("s2");
+        q2.setLimit(limit2);
+        List<Result> results = statsService.query(List.of(q1, q2), orderBy);
+        assertEquals(limit1, q1.getLimit(), "the request must not be modified");
+        return results;
+    }
+
+    private static Result rows(Object... yx) {
+        Result r = new Result();
+        for (int i = 0; i < yx.length; i += 2) r.addRow(Arrays.asList(yx[i], yx[i + 1]));
+        return r;
+    }
+
+    private void verifySql(String... sqls) throws Exception {
+        for (String sql : sqls) verify(statsRepository).executeQuery(eq(sql), anyList(), anyString());
+        verifyNoMoreInteractions(statsRepository);
+    }
+
+    @Test
+    void withoutCte_limitAppliesToTheChart_andKeptCategoriesHaveAllTheirValues() throws Exception {
+        List<Result> results = runWithoutCte("yaxis", 2, 3,
+                rows("50", "2020", "40", "2021", "1", "2019"),
+                rows("45", "2019", "30", "2020", "20", "2021"));
+
+        verifySql("SELECT s1", "SELECT s2");
+        // sums: 2020 = 80, 2021 = 60, 2019 = 46
+        assertEquals(rows("50", "2020", "40", "2021").getRows(), results.get(0).getRows());
+        assertEquals(rows("30", "2020", "20", "2021").getRows(), results.get(1).getRows());
+    }
+
+    @Test
+    void withoutCte_firstSeriesDefinesCategoriesForOtherOrders_andKeepsItsLimit() throws Exception {
+        List<Result> results = runWithoutCte("other", 2, 2,
+                rows("5", "a", "4", "b"), rows("90", "z", "3", "b"));
+
+        verifySql("SELECT s1 LIMIT 2", "SELECT s2");
+        assertEquals(rows("5", "a", "4", "b").getRows(), results.get(0).getRows());
+        assertEquals(rows(null, "a", "3", "b").getRows(), results.get(1).getRows());
+    }
+
+    @Test
+    void withoutCte_withoutLimits_resultsAreReturnedAsTheyAre() throws Exception {
+        Result r1 = rows("1", "a"), r2 = rows("2", "b");
+        List<Result> results = runWithoutCte("xaxis", 0, 0, r1, r2);
+
+        verifySql("SELECT s1", "SELECT s2");
+        assertSame(r1, results.get(0));
+        assertSame(r2, results.get(1));
+    }
+
+    @Test
+    void withoutCte_rowsWithAnotherShape_useTheQueriesOwnLimits() throws Exception {
+        Result single = new Result();
+        single.addRow(List.of("7"));
+        List<Result> results = runWithoutCte("xaxis", 5, 5, single, rows("2", "b"));
+
+        verifySql("SELECT s1", "SELECT s2", "SELECT s1 LIMIT 5", "SELECT s2 LIMIT 5");
+        assertSame(single, results.get(0));
     }
 }
