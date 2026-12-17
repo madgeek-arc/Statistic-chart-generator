@@ -94,6 +94,8 @@ spring:
 ```
 
 - The queries of a chart then run one by one. Charts with a single query are not affected.
+- The smallest limit of the queries still applies to the chart as a whole. The queries run without
+  their own limit and the chart is cut afterwards, so fields with many values return more rows than the chart shows.
 - Named queries are sent as they are written, so those of such a datasource must not use `WITH` themselves.
 - It can only be set in `application.yml`. Datasources stored in the config database (`statstool_datasource`) always count
   as supporting CTEs.

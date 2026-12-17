@@ -108,7 +108,7 @@ public class StatsServiceImpl implements StatsService {
 
                 if (!supportsCte(baseProfile)) {
                     log.debug("CTE merging disabled for datasource {}. Falling back to per-query execution.", baseProfile);
-                    return runIndividually(queryList, orderBy);
+                    return runIndividuallyAligned(queryList, orderBy, xCount);
                 }
 
                 for (Query query : queryList) {
@@ -142,8 +142,7 @@ public class StatsServiceImpl implements StatsService {
                     }
                 }
 
-                boolean stackedOrder = "stacked".equals(orderBy) || "pinned".equals(orderBy) || "yaxis".equals(orderBy)
-                        || "xaxis".equals(orderBy) || orderBy == null;
+                boolean stackedOrder = isStackedOrder(orderBy);
                 int n = individualSqls.size();
                 String effectiveOrderBy = effectiveOrderBy(orderBy, stackedOrder, n);
                 String limitClause = limitClause(queryList);
@@ -333,14 +332,25 @@ public class StatsServiceImpl implements StatsService {
         return "1 DESC";
     }
 
+    /** Whether the x-axis shows the categories of all series; otherwise only those of the first. */
+    private static boolean isStackedOrder(String orderBy) {
+        return orderBy == null || Set.of("stacked", "pinned", "yaxis", "xaxis").contains(orderBy);
+    }
+
     // LIMIT of the merged statement: min positive limit across queries
     private static String limitClause(List<Query> queryList) {
+        int limit = minPositiveLimit(queryList);
+        return limit > 0 ? " LIMIT " + limit : "";
+    }
+
+    /** The smallest positive limit of the queries, or 0 when none has one. */
+    private static int minPositiveLimit(List<Query> queryList) {
         int minLimit = Integer.MAX_VALUE;
         for (Query q : queryList) {
             int lim = q.getLimit();
             if (lim > 0 && lim < minLimit) minLimit = lim;
         }
-        return minLimit != Integer.MAX_VALUE ? " LIMIT " + minLimit : "";
+        return minLimit != Integer.MAX_VALUE ? minLimit : 0;
     }
 
     record SeriesMerge(String sql, List<Object> parameters) {}
@@ -469,6 +479,35 @@ public class StatsServiceImpl implements StatsService {
         List<Object> allParams = new ArrayList<>(mergedParams);
         allParams.addAll(seriesValues);
         return new SeriesMerge(sql.toString(), allParams);
+    }
+
+    /**
+     * Runs the queries one by one and applies the smallest limit to the chart as a whole. The queries run without
+     * their own limit, which would drop values of categories that other series keep. When only the first series
+     * defines the categories, it keeps its limit.
+     */
+    private List<Result> runIndividuallyAligned(List<Query> queryList, String orderBy, int xCount) throws Exception {
+        int limit = minPositiveLimit(queryList);
+        if (limit == 0) {
+            return runIndividually(queryList, orderBy);
+        }
+        boolean firstSeriesCategories = !isStackedOrder(orderBy);
+        List<Query> unlimited = new ArrayList<>();
+        for (Query query : queryList) {
+            boolean keepLimit = query.getName() != null || (firstSeriesCategories && unlimited.isEmpty());
+            unlimited.add(keepLimit ? query : withoutLimit(query));
+        }
+        List<Result> results = runIndividually(unlimited, orderBy);
+        if (!SeriesAligner.canAlign(results, xCount)) {
+            log.debug("Rows don't have one value and {} categories. Returning the results with their own limits.", xCount);
+            return runIndividually(queryList, orderBy);
+        }
+        return SeriesAligner.align(results, orderBy, firstSeriesCategories, limit);
+    }
+
+    private static Query withoutLimit(Query q) {
+        return new Query(q.getName(), q.getParameters(), q.getFilters(), q.getSelect(), q.getEntity(), q.getProfile(),
+                0, q.getOrderBy(), q.isUseCache());
     }
 
     private List<Result> runIndividually(List<Query> queryList, String orderBy) throws Exception {
