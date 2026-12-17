@@ -1,63 +1,75 @@
-# Merged query examples (CTEs + FULL OUTER JOIN + UNPIVOT via UNION ALL)
+# Merged queries
 
-This document shows concrete examples of how StatsServiceImpl merges multiple incoming queries that target the same DB profile into a single SQL statement executed once.
+When a request has several queries, `StatsServiceImpl` merges them into one SQL statement, so the database is asked once
+instead of once per series. The merged result is split back into one result per query.
 
-Key points
-- Each subquery becomes a CTE (q1..qn) normalized to (y, x) columns.
-- We FULL OUTER JOIN the CTEs on x using COALESCE to align disparate x values across subqueries.
-- We then unpivot y1..yn back to a 2-column stream (y, x) using UNION ALL so downstream formatters still receive [y,x] rows.
-- An outer ORDER BY is applied (defaults to x when not provided).
-- A final LIMIT is applied using the minimum positive limit among the subqueries, if any.
-- Parameters from all subqueries are concatenated in-order and bound once to the merged statement.
-- The profile used is <profile>.public (as in the current implementation).
+The queries run one by one instead when:
+- they target different profiles
+- they have a different number of group-by fields
+- the datasource has `supports-cte: false`
 
-Example 1: Two description-based queries aligned on x, with ORDER BY and LIMIT
-- Input queries (pseudocode produced by Mapper.map with orderBy = null during merge):
-  1. SELECT ? AS y, ? AS x FROM sales WHERE year >= ? ORDER BY x LIMIT 10
-     params: [100, 'North', 2024]
-  2. SELECT ? AS y, ? AS x FROM sales WHERE year >= ? ORDER BY x LIMIT 10
-     params: [150, 'South', 2024]
+Named queries can be merged too. They are assumed to have as many group-by columns as the other queries of the request,
+or one when there are only named queries.
 
-- Merged SQL sent to the DB (outer ORDER BY x and LIMIT 10):
+## Steps
 
-  WITH q1(y, x) AS (SELECT ? AS y, ? AS x FROM sales WHERE year >= ? ORDER BY x LIMIT 10),
-       q2(y, x) AS (SELECT ? AS y, ? AS x FROM sales WHERE year >= ? ORDER BY x LIMIT 10),
-       t AS (
-         SELECT COALESCE(q1.x, q2.x) AS x, q1.y AS y1, q2.y AS y2
-<<<<<<< HEAD
-         FROM q1 FULL OUTER JOIN q2 ON q2.x = COALESCE(q1.x)
-=======
-         FROM q1 FULL OUTER JOIN q2 ON q2.x = q1.x
->>>>>>> origin/fix_merge
-       )
-  SELECT y1 AS y, x FROM t
-  UNION ALL SELECT y2 AS y, x FROM t
-  ORDER BY x
-  LIMIT 10
+1. Each query becomes a CTE, `q1` to `qn`, with the columns `(y, x1)`, or `(y, x1, x2)` for two group-by fields. Its own
+   `ORDER BY` and `LIMIT` are removed.
+2. `keys` collects the x values of all queries, so a category that only one series has still appears.
+3. Every `q` is joined to `keys` with `LEFT JOIN ... IS NOT DISTINCT FROM`, which also matches missing (NULL) categories.
+4. The result has one row per category: `y1, ..., yn, x1`. The service turns column `yi` and the x columns into the
+   result of query `i`. Series without a value for a category get NULL.
 
-- Bound parameters (in order):
-  [100, 'North', 2024, 150, 'South', 2024]
+The parameters of all queries are bound in query order. The limit is the smallest positive limit of the queries.
 
-- Profile: p.public
+## Order
 
-Example 2: Three subqueries
+| `orderBy` | Rows are ordered by |
+|---|---|
+| none, `xaxis` | `x1` |
+| `yaxis`, `stacked` | the sum of all series, largest first |
+| `pinned` | the categories of the first query, then the rest; each part by the sum of all series, largest first |
+| any other value | the first series, largest first. There is no `keys`: the first query keeps its own order and limit, and decides which categories appear |
 
-  WITH q1(y, x) AS (...),
-       q2(y, x) AS (...),
-       q3(y, x) AS (...),
-       t AS (
-         SELECT COALESCE(q1.x, q2.x, q3.x) AS x,
-                q1.y AS y1, q2.y AS y2, q3.y AS y3
-         FROM q1
-         FULL OUTER JOIN q2 ON q2.x = COALESCE(q1.x)
-         FULL OUTER JOIN q3 ON q3.x = COALESCE(q1.x, q2.x)
-       )
-  SELECT y1 AS y, x FROM t
-  UNION ALL SELECT y2 AS y, x FROM t
-  UNION ALL SELECT y3 AS y, x FROM t
-  ORDER BY x
+## Example: two series per year
 
-Behavioral details
-- If queries target different profiles, merging is skipped and each query runs individually.
-- If all subqueries allow caching, a single cache key is created from the merged SQL + parameters + profile; cache hit skips DB.
-- If at least one subquery disables cache, the merged SQL executes without caching.
+Query 1 counts all publications per year, query 2 only the open access ones, with `orderBy: xaxis` and a limit of 30.
+
+```sql
+WITH q1(y, x1) AS (SELECT COUNT(p0.id), p0.year FROM publications p0 WHERE p0.year<=? GROUP BY p0.year),
+     q2(y, x1) AS (SELECT COUNT(p0.id), p0.year FROM publications p0 WHERE p0.year<=? AND p0.access=? GROUP BY p0.year),
+     keys AS (SELECT x1 FROM (SELECT x1 FROM q1 UNION ALL SELECT x1 FROM q2) all_keys GROUP BY x1),
+     t AS (SELECT keys.x1 AS x1, q1.y AS y1, q2.y AS y2
+           FROM keys
+           LEFT JOIN q1 ON q1.x1 IS NOT DISTINCT FROM keys.x1
+           LEFT JOIN q2 ON q2.x1 IS NOT DISTINCT FROM keys.x1)
+SELECT y1, y2, x1 FROM t
+ORDER BY x1 LIMIT 30
+```
+
+Parameters: `[2023, 2023, 'Open Access']`
+
+## Series that differ in one filter value
+
+Often each series is the same query with another value in one `=` filter on the field it groups by, for example one series
+per topic, grouped by topic. These are sent as one query with all the values, and the rows are then spread over the series:
+
+```sql
+WITH m(y, x1) AS (SELECT COUNT(p0.id), p0.topic FROM publications p0 WHERE p0.topic IN (?, ?) GROUP BY p0.topic),
+     t AS (SELECT MAX(CASE WHEN x1 = ? THEN y END) AS y1,
+                  MAX(CASE WHEN x1 = ? THEN y END) AS y2,
+                  x1
+           FROM m GROUP BY x1)
+SELECT y1, y2, x1 FROM t
+ORDER BY x1
+```
+
+Parameters: `['Health', 'Energy', 'Health', 'Energy']`
+
+This applies to queries with one group-by field that are not named queries, for the orders that use `keys`. Text and whole
+number values are supported. `StatsServiceImpl.tryMergeSeries` has the exact conditions.
+
+## Caching
+
+The merged statement, its parameters and the datasource form one cache key. If any of the queries has `useCache: false`,
+the merged statement runs without the cache.

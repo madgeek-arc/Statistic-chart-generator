@@ -14,24 +14,39 @@ A tool for the generation of various statistic charts.
 1. **Create a `config/` directory** next to `docker-compose.yml` and place your `application.yml` inside it. This file is bind-mounted read-only into the container and must contain at minimum your datasource configuration. Example:
 
    ```yaml
+   server:
+     port: 8090                        # the port docker-compose.yml publishes
    spring:
+     jpa:
+       database-platform: org.hibernate.dialect.PostgreSQLDialect
      datasources:
-       - id: monitor.public
+       - id: config-db                 # profiles, mappings and named queries
+         url: jdbc:postgresql://your-postgres-host:5432/statstool
+         driver-class-name: org.postgresql.Driver
+         username: statstool
+         password: <password>
+       - id: cache-db                  # cached query results
+         url: jdbc:postgresql://your-postgres-host:5432/statstool?currentSchema=cache
+         driver-class-name: org.postgresql.Driver
+         username: statstool
+         password: <password>
+       - id: monitor.public            # data, one datasource per profile: <profile name>.public
          url: jdbc:postgresql://your-postgres-host:5432/monitor
          driver-class-name: org.postgresql.Driver
-         username: dnet
-         password: dnetPwd
+         username: <user>
+         password: <password>
        - id: monitor_impala.public
          url: jdbc:hive2://your-impala-host:21050/monitor;auth=noSasl
          driver-class-name: org.apache.hive.jdbc.HiveDriver
          username:
          password:
-       - id: cache
-         url: jdbc:hsqldb:file:/tmp/cache
-         driver-class-name: org.hsqldb.jdbcDriver
-         username: sa
-         password:
+   statstool:
+     result_limit: 70                  # fields with more distinct values return only their count
    ```
+
+   Create the tables of `config-db` and `cache-db` once with
+   [`init.sql`](DBAccess/src/main/resources/db/init.sql); it expects a database user named `statstool`. `config-db` is not
+   needed when the [configuration is read from files](#configuration-from-files).
 
 2. **Start the stack:**
 
@@ -39,15 +54,15 @@ A tool for the generation of various statistic charts.
    docker compose up -d
    ```
 
-   The app will be available at `http://localhost:8080`.
+   The app will be available at `http://localhost:8090`.
 
 ### Volumes
 
 | Volume / Mount | Purpose |
 |---|---|
 | `./config` (bind, read-only) | External configuration (`application.yml`, `logback.xml`) |
-| `logs` (named) | Application log files written by the app |
-| `hsqldb-cache` (named) | Persistent HSQLDB cache database (`/tmp/cache`) |
+| `./logs` (bind) | Application log files written by the app |
+| `hsqldb-cache` (named) | Only used by images older than the PostgreSQL cache, see [Upgrading from the HSQLDB cache](DBAccess/docs/CacheLifecycle.md#upgrading-from-the-hsqldb-cache) |
 
 ### Building the image locally
 

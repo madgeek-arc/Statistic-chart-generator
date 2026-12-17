@@ -52,7 +52,7 @@ Each `Query` object carries:
 - `select` — list of `Select` (field path + optional aggregate)
 - `filters` — list of `FilterGroup` (each group has filters + op `"AND"` or `"OR"`)
 - `limit` — max rows (0 = unlimited)
-- `useCache` — whether to use the HSQLDB result cache
+- `useCache` — whether to use the result cache
 
 ---
 

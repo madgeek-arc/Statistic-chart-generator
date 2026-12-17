@@ -50,7 +50,7 @@ Key classes/methods:
 
 Implications:
 - If the upstream SQL applies `ORDER BY x` (or an equivalent), categories will reflect that order for the first result that introduces each X value.
-- When using DBAccess query merging (CTEs + FULL OUTER JOIN + outer `ORDER BY x`), this typically results in a well-ordered, aligned X-axis across series. See `DBAccess/docs/MergedQueries.md`.
+- When using DBAccess query merging (CTEs joined on x + outer `ORDER BY x`), this typically results in a well-ordered, aligned X-axis across series. See `DBAccess/docs/MergedQueries.md`.
 
 ---
 
@@ -96,7 +96,7 @@ Numeric parsing:
 ## Interaction with DBAccess query merging
 The formatter works both when subqueries are executed separately and when DBAccess merges compatible subqueries into a single SQL (see `DBAccess/docs/MergedQueries.md`). The important points:
 - Regardless of DB merging, the formatter consumes rows shaped as `[y, x]` or `[y, x1, x2]`.
-- When DBAccess merges subqueries (CTEs + FULL OUTER JOIN + outer `ORDER BY x`), the resulting stream still presents rows strictly as `[y, x]` to the formatter (via an `UNION ALL` unpivot step), preserving the formatter’s expectations.
+- When DBAccess merges subqueries (CTEs joined on x + outer `ORDER BY x`), it splits the merged rows back into one result per query, so the formatter still receives `[y, x]` or `[y, x1, x2]` rows.
 - Because the merged SQL applies an outer `ORDER BY x`, the formatter’s first-seen X values generally follow the intended sort order.
 
 ---
