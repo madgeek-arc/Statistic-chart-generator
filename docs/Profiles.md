@@ -25,6 +25,73 @@ mapping file is a shared mapping named after the file without extension (`file:/
 profiles report it as `mapping`. Writes to `/config` answer **409 Conflict**. `POST /config/profiles/reload` and
 `POST /config/queries/reload` re-read the files; on a read error the previous configuration stays active.
 
+#### Example: configuration from files, on a datasource without CTEs
+
+```
+/path/to/config/
+  application.yml
+  mappings.json             ← profile registry
+  elastic.json              ← mapping, see "Profile Mapping File" below
+  namedqueries.properties   ← one name=SELECT ... per line; may be empty, but must exist
+```
+
+`application.yml`:
+
+```yaml
+spring:
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+  datasources:
+    - id: elastic.public              # <profile name>.public
+      url: jdbc:elastic://http://localhost:9200
+      driver-class-name: gr.uoa.di.madgik.elastic.Driver
+      username: <user>
+      password: <password>
+      supports-cte: false             # Elasticsearch SQL has no WITH; default: true
+      max-pool-size: 4
+    - id: cache-db                    # required in both modes
+      url: jdbc:postgresql://localhost:5432/statstool?currentSchema=cache
+      driver-class-name: org.postgresql.Driver
+      username: <user>
+      password: <password>
+
+statstool:
+  result_limit: 70                    # required; fields with more distinct values return only their count
+  config:
+    source: file
+  mappings:
+    file:
+      path: file:/path/to/config/mappings.json
+  namedqueries:
+    path: file:/path/to/config/namedqueries.properties
+```
+
+`mappings.json`:
+
+```json
+[
+  {
+    "name":        "elastic",
+    "description": "Elasticsearch data",
+    "primary":     true,
+    "hidden":      false,
+    "file":        "file:/path/to/config/elastic.json"
+  }
+]
+```
+
+Run it (the directory must end with `/`):
+
+```bash
+java -jar Application/target/Statistic-chart-generator-Application-0.0.2-SNAPSHOT.war \
+  --spring.config.additional-location=file:/path/to/config/
+```
+
+Spring Boot also reads `application.yml` from the working directory and its `config/` folder. Start the app elsewhere if
+those files are for another setup.
+
+`supports-cte` is described in the [README](../README.md#datasources-without-cte-support).
+
 ### Config DB
 
 Profiles and mappings live in the config DB and are managed through `/config` (`ConfigController`); every change reloads the Mapper.

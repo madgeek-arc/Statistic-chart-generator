@@ -58,6 +58,33 @@ docker build -t statistic-chart-generator .
 
 ---
 
+## Configuration from files
+
+Profiles, mappings and named queries are read from the config database by default, or from files with
+`statstool.config.source: file`. See [docs/Profiles.md](docs/Profiles.md#storage) for the rules and a complete example.
+
+## Datasources without CTE support
+
+A chart with several queries on the same datasource is normally sent as one SQL statement that merges them with `WITH`
+(see [MergedQueries.md](DBAccess/docs/MergedQueries.md)). For a backend that can't run `WITH`, such as Elasticsearch SQL,
+turn this off on its datasource:
+
+```yaml
+spring:
+  datasources:
+    - id: elastic.public
+      url: jdbc:elastic://http://localhost:9200
+      driver-class-name: gr.uoa.di.madgik.elastic.Driver
+      supports-cte: false   # default: true
+```
+
+- The queries of a chart then run one by one. Charts with a single query are not affected.
+- Named queries are sent as they are written, so those of such a datasource must not use `WITH` themselves.
+- It can only be set in `application.yml`. Datasources stored in the config database (`statstool_datasource`) always count
+  as supporting CTEs.
+
+---
+
 ## Admin Tool
 [Statistic-chart-generator-Admin](https://github.com/AthanSoulis/Statistic-chart-generator-Admin)
 
